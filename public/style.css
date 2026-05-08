@@ -797,6 +797,84 @@ body {
     color: var(--toast-text);
 }
 
+/* Install prompt banner */
+.install-banner {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--toast-bg);
+    color: var(--text-primary);
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 0.85rem;
+    border: 1px solid var(--border-color);
+    box-shadow: 0 4px 16px var(--shadow-color);
+    z-index: 50;
+}
+
+.install-banner[hidden] {
+    display: none;
+}
+
+.install-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.install-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.install-banner button {
+    background: none;
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.install-accept {
+    background: var(--accent-selected) !important;
+    border-color: var(--accent-selected) !important;
+    color: #0a1f1d !important;
+    font-weight: 600;
+}
+
+.install-later:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.install-dismiss {
+    border: none !important;
+    color: var(--text-secondary) !important;
+    font-size: 1rem !important;
+    padding: 4px !important;
+    line-height: 1;
+}
+
+.install-dismiss:hover {
+    color: var(--text-primary) !important;
+}
+
+/* On very narrow screens, stack the actions under the text */
+@media (max-width: 360px) {
+    .install-banner {
+        flex-wrap: wrap;
+    }
+    .install-text {
+        flex-basis: 100%;
+    }
+}
+
 /* Responsive adjustments */
 @media (max-width: 360px) {
     .widget {

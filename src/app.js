@@ -14,6 +14,7 @@ import { Geolocation } from './geo.js';
 import { LocationPicker, SourceSwitcher, hideToast, showToast } from './ui.js';
 import { renderSelectedStation, renderError } from './render.js';
 import { StationMap } from './map.js';
+import { InstallPrompt } from './install-prompt.js';
 
 // =============================================================================
 // DATA FETCHING
@@ -75,6 +76,9 @@ async function fetchWeatherData({ skipRender = false, forceRender = false } = {}
             renderSelectedStation(forceRender);
         }
 
+        // First successful load -> consider showing the install banner
+        InstallPrompt.maybeShow();
+
     } catch (e) {
         warn('Fetch error:', e.message);
         // Don't show errors for results that would have been discarded anyway
@@ -120,6 +124,7 @@ SourceSwitcher.onRender = renderSelectedStation;
 LocationPicker.init();
 SourceSwitcher.init();
 StationMap.init();
+InstallPrompt.init();
 
 // Initial data fetch
 fetchWeatherData();
