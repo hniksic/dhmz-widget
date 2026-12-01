@@ -206,6 +206,48 @@ test('a 404 is not cached', async ({ page }) => {
     expect(await cachedUrls(page)).not.toContain(missing);
 });
 
+test('a page opened with a query string loads offline', async ({ page }) => {
+    await loadControlled(page);
+    // The app puts ?source=dhmz in the URL when DHMZ is selected.
+    const url = `${ORIGIN}/index.html?source=dhmz`;
+    expect((await page.goto(url)).ok()).toBe(true);
+    await syncCache(page);
+
+    server.down = true;
+    const res = await page.goto(url);
+    expect(res.ok()).toBe(true);
+    await expect(page.locator('#widget')).toBeAttached();
+});
+
+test('the offline copy of a page is found whatever its query string', async ({ page }) => {
+    await loadControlled(page);
+    expect((await pageFetch(page, `${ORIGIN}/index.html`)).status).toBe(200);
+    await syncCache(page);
+
+    server.down = true;
+    const res = await pageFetch(page, `${ORIGIN}/index.html?source=dhmz`);
+    const good = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8');
+    expect({ status: res.status, isGoodCopy: res.body === good })
+        .toEqual({ status: 200, isGoodCopy: true });
+});
+
+test('an error response for a URL with a query string does not replace the offline copy',
+    async ({ page }) => {
+        await loadControlled(page);
+        expect((await pageFetch(page, `${STYLE()}?v=1`)).status).toBe(200);
+        await syncCache(page);
+
+        server.failing.add('/style.css');
+        expect((await pageFetch(page, `${STYLE()}?v=2`)).status).toBe(500);
+        await syncCache(page);
+
+        server.down = true;
+        const { status, body } = await pageFetch(page, `${STYLE()}?v=3`);
+        const good = fs.readFileSync(path.join(DIST, 'style.css'), 'utf8');
+        expect({ status, isGoodCopy: body === good })
+            .toEqual({ status: 200, isGoodCopy: true });
+    });
+
 test('cross-origin responses are never cached', async ({ page }) => {
     await loadControlled(page);
     // Shaped like a request through a CORS proxy, with a path that looks like an asset.
