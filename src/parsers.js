@@ -356,7 +356,12 @@ export const PljusakParser = {
         const now = Date.now();
 
         for (const entry of podaci) {
-            const name = entry[I.NAME];
+            // Skip malformed entries rather than letting one abort the whole parse
+            if (!Array.isArray(entry)) continue;
+
+            const rawName = entry[I.NAME];
+            if (typeof rawName !== 'string' && typeof rawName !== 'number') continue;
+            const name = String(rawName);
             if (!name) continue;
 
             const tempStr = entry[I.TEMPERATURE];
@@ -379,6 +384,7 @@ export const PljusakParser = {
 
             const humidity = parseNumberOrNull(entry[I.HUMIDITY]);
             const windSpeed = parseNumberOrNull(entry[I.WIND_SPEED]);
+            const windDirection = entry[I.WIND_DIR];
 
             result[name] = {
                 name,
@@ -388,7 +394,7 @@ export const PljusakParser = {
                 humidity,
                 pressure: parseNumberOrNull(entry[I.PRESSURE]),
                 pressureTrend: parseNumberOrNull(entry[I.PRESSURE_TREND]),
-                windDirection: entry[I.WIND_DIR] || null,
+                windDirection: (typeof windDirection === 'string' && windDirection) || null,
                 windSpeed,
                 condition: this.generateDescription(temperature, humidity, windSpeed, null),
                 measurementTime
