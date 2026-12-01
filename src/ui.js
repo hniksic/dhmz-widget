@@ -351,8 +351,10 @@ export const LocationPicker = {
             self.toggle();
         });
 
-        // Cancel button opens dropdown for manual selection
-        document.getElementById('status-cancel').addEventListener('click', () => {
+        // Cancel button opens dropdown for manual selection. Propagation is stopped so
+        // the outside-click handler below doesn't close the dropdown in the same click.
+        document.getElementById('status-cancel').addEventListener('click', (e) => {
+            e.stopPropagation();
             Geolocation.cancelledByUser = true;
             hide('status');
             self.open();

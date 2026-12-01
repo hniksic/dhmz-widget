@@ -249,6 +249,11 @@ test('control: after cancel, the location trigger opens the dropdown and it stay
 
         await page.locator('#status-cancel').click();
         await settleHistory(page);
+        // Close the dropdown that the cancel button opened, so the trigger click below
+        // starts from a closed dropdown.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#location-dropdown')).toBeHidden();
+        await settleHistory(page);
         const logBefore = await page.evaluate(() => __hist.log.length);
         await page.locator('#location-trigger').click();
         await page.waitForTimeout(300);
