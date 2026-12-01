@@ -5,7 +5,7 @@
  */
 
 import {
-    getSourceConfig, cachedStations, STALE_THRESHOLD_MS, OLD_THRESHOLD_MS,
+    getSourceConfig, cachedStations, OLD_THRESHOLD_MS,
     DISTANCE_WARNING_THRESHOLD, NEAREST_LOCATION, DATA_SOURCE,
     getSelectedLocation, setSelectedLocation,
     getSelectedLocationCoords, setSelectedLocationCoords
@@ -91,7 +91,8 @@ function parseStationName(name) {
 // =============================================================================
 
 /**
- * Formats measurement time for display and checks if data is stale.
+ * Formats measurement time for display and checks if data is stale, using the current
+ * source's stale threshold.
  * @param {Date|null} measurementTime
  * @returns {{formattedTime: string, isStale: boolean}}
  */
@@ -101,16 +102,32 @@ function formatMeasurementTime(measurementTime) {
     }
 
     const ageMs = Date.now() - measurementTime;
+    const config = getSourceConfig();
 
     // Use source-specific time formatting, or "staro" if too old
     const formattedTime = ageMs > OLD_THRESHOLD_MS
         ? 'staro'
-        : getSourceConfig().parser.formatTime(measurementTime);
+        : config.parser.formatTime(measurementTime);
 
     return {
         formattedTime,
-        isStale: ageMs > STALE_THRESHOLD_MS
+        isStale: ageMs > config.staleThresholdMs
     };
+}
+
+/**
+ * Displays the measurement time, with the stale color if needed. Called on every render,
+ * and also when a render is skipped because the data is unchanged, since the label
+ * depends on the data's age as well as on the data.
+ * @param {Date|null} measurementTime
+ */
+function renderMeasurementTime(measurementTime) {
+    const { formattedTime, isStale } = formatMeasurementTime(measurementTime);
+    const timeEl = document.getElementById('time');
+
+    timeEl.textContent = formattedTime;
+    timeEl.classList.toggle('stale', isStale);
+    timeEl.hidden = !formattedTime;
 }
 
 // =============================================================================
@@ -153,13 +170,7 @@ async function render(station, distance) {
     setText('title', title);
     setText('temperature', station.temperature.toFixed(1));
 
-    // Format and display measurement time, with stale color if needed
-    const { formattedTime, isStale } = formatMeasurementTime(station.measurementTime);
-    const timeEl = document.getElementById('time');
-
-    timeEl.textContent = formattedTime;
-    timeEl.classList.toggle('stale', isStale);
-    timeEl.hidden = !formattedTime;
+    renderMeasurementTime(station.measurementTime);
 
     // Show station subtitle for city stations (e.g., "Grič" for Zagreb-Grič)
     const subtitleEl = document.getElementById('station-subtitle');
@@ -334,9 +345,11 @@ export async function renderSelectedStation(forceRender = false) {
         setSelectedLocationCoords(result.station.lat, result.station.lon);
     }
 
-    // Skip render if data is unchanged (unless explicitly forced by user action)
+    // Skip render if data is unchanged (unless explicitly forced by user action), but
+    // bring the time label up to date, since the data may have aged into staleness
     if (!forceRender && isDataUnchanged(result.station)) {
         log('Data unchanged, skipping render');
+        renderMeasurementTime(result.station.measurementTime);
         return;
     }
 

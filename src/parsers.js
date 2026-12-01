@@ -360,6 +360,10 @@ export const PljusakParser = {
      * current Europe/Zagreb wall-clock (read via zagrebWallClock) so the
      * result is correct regardless of the device's local timezone.
      *
+     * The result has minute precision and does not depend on the current seconds and
+     * milliseconds, so the same timestamp parses to the same instant on every fetch
+     * within the day. The render path relies on this to recognize unchanged data.
+     *
      * @param {string|null} timeStr - Time string like "18:10:00"
      * @returns {Date|null}
      */
@@ -371,24 +375,25 @@ export const PljusakParser = {
         const measHour = parseInt(match[1], 10);
         const measMinute = parseInt(match[2], 10);
 
-        const now = new Date();
-        const {
-            hour: nowHour, minute: nowMinute, second: nowSecond
-        } = zagrebWallClock(now);
+        // Start of the current minute. Zagreb's UTC offset is a whole number of hours,
+        // so this is also the start of the current Zagreb wall-clock minute.
+        const nowMs = Date.now();
+        const minuteStart = nowMs - nowMs % (60 * 1000);
+        const { hour: nowHour, minute: nowMinute } = zagrebWallClock(minuteStart);
 
         // Compute "minutes ago", wrapping across midnight. The result lies between
         // FUTURE_TOLERANCE_MINUTES in the future and 24 hours minus that tolerance in the
         // past, so a timestamp slightly ahead of now stays slightly ahead, also when the
         // two fall on either side of midnight. Stations whose readings are >12h old are
         // filtered upstream.
-        const nowMinutesOfDay = nowHour * 60 + nowMinute + nowSecond / 60;
+        const nowMinutesOfDay = nowHour * 60 + nowMinute;
         const measMinutesOfDay = measHour * 60 + measMinute;
         const tolerance = this.FUTURE_TOLERANCE_MINUTES;
         let diffMinutes = nowMinutesOfDay - measMinutesOfDay;
         if (diffMinutes < -tolerance) diffMinutes += 24 * 60;
         else if (diffMinutes > 24 * 60 - tolerance) diffMinutes -= 24 * 60;
 
-        return new Date(now.getTime() - diffMinutes * 60 * 1000);
+        return new Date(minuteStart - diffMinutes * 60 * 1000);
     },
 
     /**

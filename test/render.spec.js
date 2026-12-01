@@ -256,11 +256,22 @@ async function dhmzRefreshLater(page, advanceMs, { changeData = false } = {}) {
     return lines;
 }
 
-test('DHMZ: unchanged data turns stale after an hour', async ({ page }) => {
+test('DHMZ: unchanged data turns stale after two hours', async ({ page }) => {
+    // DHMZ publishes a reading well after the hour it is stamped with, so its stale
+    // threshold is two hours. The 10h reading is 2h20m old after this refresh.
     const lines = await dhmzRefreshLater(page, 2 * 60 * 60 * 1000);
     // The skip is what happens here; the label should still reflect the data's age.
     expect(count(lines, 'Data unchanged, skipping render')).toBe(1);
+    await expect.soft(page.locator('#time')).toHaveText('10h', { timeout: 1000 });
     await expect.soft(page.locator('#time')).toHaveClass(/stale/, { timeout: 1000 });
+});
+
+test('DHMZ: unchanged data 90 minutes old is not stale', async ({ page }) => {
+    // The 10h reading is 1h30m old after this refresh, which is normal for DHMZ.
+    const lines = await dhmzRefreshLater(page, 70 * 60 * 1000);
+    expect(count(lines, 'Data unchanged, skipping render')).toBe(1);
+    await expect(page.locator('#time')).toHaveText('10h');
+    await expect(page.locator('#time')).not.toHaveClass(/stale/);
 });
 
 test('DHMZ: unchanged data shows "staro" after 23 hours', async ({ page }) => {

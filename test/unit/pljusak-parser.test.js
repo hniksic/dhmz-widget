@@ -93,6 +93,15 @@ test('the same timestamp parses to the same instant on consecutive fetches', t =
     assert.equal(second, first);
 });
 
+test('the same timestamp parses to the same instant in a later minute', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const first = PljusakParser.parseTime('12:55:00').getTime();
+    // 13:01:15.130, past the next minute boundary with different seconds and ms
+    t.mock.timers.tick(45_007);
+    const second = PljusakParser.parseTime('12:55:00').getTime();
+    assert.equal(second, first);
+});
+
 test('one malformed entry does not abort the whole parse', t => {
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const stations = PljusakParser.extractStations([

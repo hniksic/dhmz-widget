@@ -129,6 +129,10 @@ export const DATA_SOURCES = {
             'Zagreb',
         ],
         label: 'DHMZ',
+        // Data older than this is shown as stale. DHMZ stamps each reading with the top
+        // of the hour but publishes it about 45 minutes later, and the reading stays the
+        // newest until the next one appears, so current data is routinely 1h45m old.
+        staleThresholdMs: 2 * 60 * 60 * 1000,
         parser: null,  // Set by parsers.js
     },
     pljusak: {
@@ -138,6 +142,8 @@ export const DATA_SOURCES = {
         // null = always split on separator (all pljusak names with comma are "City, Location")
         cityPrefixes: null,
         label: 'pljusak',
+        // Data older than this is shown as stale. Stations report every 5-15 minutes.
+        staleThresholdMs: 60 * 60 * 1000,
         parser: null,  // Set by parsers.js
     }
 };
@@ -332,9 +338,6 @@ export const NEAREST_LOCATION = 'Najbliža';
 
 /** Refresh interval in milliseconds (15 minutes) */
 export const REFRESH_INTERVAL = 15 * 60 * 1000;
-
-/** Data older than this is considered stale (1 hour) */
-export const STALE_THRESHOLD_MS = 60 * 60 * 1000;
 
 /** Data older than this shows "staro" instead of the hour (23 hours) */
 export const OLD_THRESHOLD_MS = 23 * 60 * 60 * 1000;
