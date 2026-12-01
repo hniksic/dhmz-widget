@@ -4,6 +4,9 @@
  * Wires together all modules and handles initialization.
  */
 
+// Must stay the first import: installs the global error handlers before any other module
+// runs.
+import { setErrorRenderer, weatherOnScreen } from './safety-net.js';
 import {
     DATA_SOURCE, DATA_SOURCES, fetchViaProxy, cachedStations, setCachedStations,
     setLastRefresh, lastRefresh, REFRESH_INTERVAL
@@ -14,6 +17,33 @@ import { Geolocation } from './geo.js';
 import { LocationPicker, SourceSwitcher, hideToast, showToast } from './ui.js';
 import { renderSelectedStation, renderError } from './render.js';
 import { StationMap } from './map.js';
+
+setErrorRenderer(renderError);
+
+// =============================================================================
+// RENDERING
+// =============================================================================
+
+/**
+ * Renders the selected station, handling a failure of the render itself. If weather is
+ * on screen, it stays and a toast reports the failure; otherwise the error screen is
+ * shown. Every render goes through here, so a failing render never becomes an unhandled
+ * rejection.
+ * @param {boolean} [forceRender=false] - Passed to renderSelectedStation()
+ * @returns {Promise<void>} Resolves when the render has finished or failed
+ */
+async function renderSafely(forceRender = false) {
+    try {
+        await renderSelectedStation(forceRender);
+    } catch (e) {
+        error('Render failed:', e);
+        if (weatherOnScreen()) {
+            showToast('Prikaz nije uspio');
+        } else {
+            renderError('Prikaz podataka nije uspio');
+        }
+    }
+}
 
 // =============================================================================
 // DATA FETCHING
@@ -94,7 +124,7 @@ async function fetchWeatherData({ forceRender = false } = {}) {
         if (cachedStations) {
             showToast('Učitavanje nije uspjelo');
         } else {
-            renderError('Greška: ' + e.message);
+            renderError('Učitavanje podataka nije uspjelo');
         }
         return;
     }
@@ -117,7 +147,9 @@ async function fetchWeatherData({ forceRender = false } = {}) {
 
     LocationPicker.populate(stationNames);
     Geolocation.request();
-    renderSelectedStation(forceRender);
+    // Not awaited: the render may wait for Open-Meteo, and renderSafely() handles its
+    // failures itself.
+    renderSafely(forceRender);
 }
 
 // =============================================================================
@@ -126,16 +158,16 @@ async function fetchWeatherData({ forceRender = false } = {}) {
 
 // Wire Geolocation callbacks
 Geolocation.onUpdate = () => LocationPicker.updateDetectedLabel();
-Geolocation.onRender = renderSelectedStation;
+Geolocation.onRender = renderSafely;
 
 // Wire LocationPicker callbacks
-LocationPicker.onSelect = renderSelectedStation;
+LocationPicker.onSelect = renderSafely;
 LocationPicker.getStationMap = () => StationMap;
 
 // Wire SourceSwitcher callbacks
 SourceSwitcher.onLoad = loadStations;
 SourceSwitcher.onPendingChange = updateRefreshing;
-SourceSwitcher.onRender = renderSelectedStation;
+SourceSwitcher.onRender = renderSafely;
 
 // =============================================================================
 // INITIALIZATION

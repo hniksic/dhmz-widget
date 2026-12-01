@@ -1,8 +1,9 @@
 /**
  * Fetch and proxy resilience: a refresh whose response body stalls, how proxy failures
- * affect later proxy choice, hedging across slow proxies, and what a failed source
- * toggle leaves on screen. Tests marked "control" run the same scenario without the
- * fault, to show that the scenario itself is sound.
+ * affect later proxy choice, hedging across slow proxies, what a failed source toggle
+ * leaves on screen, and the message shown when the first load fails. Tests marked
+ * "control" run the same scenario without the fault, to show that the scenario itself
+ * is sound.
  */
 
 import { test, expect } from '@playwright/test';
@@ -453,4 +454,24 @@ test('a refresh of the old source that ends after the switch is discarded',
             .toBe(true);
         await expect(page.locator('#temperature')).toHaveText('5.6');
         await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+    });
+
+// =============================================================================
+// FAILED FIRST LOAD
+// =============================================================================
+
+test('a failed first load shows a short Croatian message and logs the details',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        await mockNetwork(page, { dhmz: 'abort' });
+        await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        await expect(page.locator('#error')).toBeVisible();
+        await expect(page.locator('#error-message'))
+            .toHaveText('Učitavanje podataka nije uspjelo');
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+        expect(lines.some(l => l.includes('Fetch error') && l.includes('All proxies failed')))
+            .toBe(true);
     });

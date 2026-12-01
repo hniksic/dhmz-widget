@@ -1,10 +1,68 @@
 /**
  * Weather Widget - Configuration
  *
- * Data source configuration, constants, and shared state.
+ * Data source configuration, constants, shared state, and access to saved settings.
  */
 
 import { log, warn } from './log.js';
+
+// =============================================================================
+// PERSISTENT STORAGE
+// =============================================================================
+
+/**
+ * Values whose last write did not reach localStorage (key -> value, null for a removed
+ * key). localStorage can be unavailable altogether (access throws when storage is
+ * blocked) or refuse writes (quota exceeded, some private modes). Values kept here take
+ * precedence over localStorage, so the widget behaves consistently for the rest of the
+ * session even though nothing is saved.
+ * @type {Map<string, string|null>}
+ */
+const unsavedValues = new Map();
+
+/** Whether a storage failure has been logged, so it is logged only once per session */
+let storageFailureLogged = false;
+
+/** Logs the first storage failure of the session. */
+function logStorageFailure(e) {
+    if (storageFailureLogged) return;
+    storageFailureLogged = true;
+    warn('localStorage unavailable, settings will not be saved:', e.message);
+}
+
+/**
+ * Reads a value from localStorage, or from unsavedValues if its last write failed.
+ * @param {string} key
+ * @returns {string|null} The value, or null if absent or unreadable
+ */
+function storageGet(key) {
+    if (unsavedValues.has(key)) return unsavedValues.get(key);
+    try {
+        return localStorage.getItem(key);
+    } catch (e) {
+        logStorageFailure(e);
+        return null;
+    }
+}
+
+/**
+ * Writes a value to localStorage, keeping it in unsavedValues if that fails.
+ * @param {string} key
+ * @param {string|null} value - The value, or null to remove the key
+ */
+function storageSet(key, value) {
+    try {
+        if (value === null) {
+            localStorage.removeItem(key);
+        } else {
+            localStorage.setItem(key, value);
+        }
+        unsavedValues.delete(key);
+    } catch (e) {
+        logStorageFailure(e);
+        unsavedValues.set(key, value);
+    }
+}
 
 // =============================================================================
 // DATA SOURCE CONFIGURATION
@@ -24,7 +82,7 @@ function getSavedSource() {
         return urlSource;
     }
     // Otherwise use localStorage, defaulting to 'pljusak'
-    const saved = localStorage.getItem(SOURCE_KEY);
+    const saved = storageGet(SOURCE_KEY);
     return saved === 'dhmz' ? 'dhmz' : 'pljusak';
 }
 
@@ -33,7 +91,7 @@ function getSavedSource() {
  * @param {'dhmz' | 'pljusak'} source
  */
 export function saveSource(source) {
-    localStorage.setItem(SOURCE_KEY, source);
+    storageSet(SOURCE_KEY, source);
 }
 
 /**
@@ -322,19 +380,19 @@ const LOCATION_KEY = 'selected-location';
 
 /** Check if user has explicitly chosen a location */
 export function hasSelectedLocation() {
-    return localStorage.getItem(LOCATION_KEY) !== null;
+    return storageGet(LOCATION_KEY) !== null;
 }
 
 /** Get selected location from localStorage */
 export function getSelectedLocation() {
-    return localStorage.getItem(LOCATION_KEY) || NEAREST_LOCATION;
+    return storageGet(LOCATION_KEY) || NEAREST_LOCATION;
 }
 
 /** Save selected location to localStorage */
 export function setSelectedLocation(location) {
-    localStorage.setItem(LOCATION_KEY, location);
+    storageSet(LOCATION_KEY, location);
     // Clear cached coords; they'll be re-saved on next render
-    localStorage.removeItem(LOCATION_KEY + '-coords');
+    storageSet(LOCATION_KEY + '-coords', null);
 }
 
 /**
@@ -342,7 +400,7 @@ export function setSelectedLocation(location) {
  * Used to find the nearest station if the saved station disappears from the data.
  */
 export function setSelectedLocationCoords(lat, lon) {
-    localStorage.setItem(LOCATION_KEY + '-coords', JSON.stringify({ lat, lon }));
+    storageSet(LOCATION_KEY + '-coords', JSON.stringify({ lat, lon }));
 }
 
 /**
@@ -350,7 +408,7 @@ export function setSelectedLocationCoords(lat, lon) {
  * @returns {{lat: number, lon: number} | null}
  */
 export function getSelectedLocationCoords() {
-    const raw = localStorage.getItem(LOCATION_KEY + '-coords');
+    const raw = storageGet(LOCATION_KEY + '-coords');
     if (!raw) return null;
     try {
         const { lat, lon } = JSON.parse(raw);

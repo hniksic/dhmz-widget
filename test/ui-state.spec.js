@@ -362,6 +362,153 @@ test.describe('blocked localStorage does not leave the widget stuck', () => {
             await expect(page.locator('#temperature')).toHaveText('5.2');
             await expect(page.locator('#weather')).toBeVisible();
         });
+
+    test('the choices made in a session without storage hold for that session',
+        async ({ page }) => {
+            await page.addInitScript(() => {
+                Object.defineProperty(window, 'localStorage', {
+                    configurable: true,
+                    get() {
+                        throw new DOMException('Access is denied', 'SecurityError');
+                    },
+                });
+            });
+            await mockNetwork(page);
+            await stubGeolocation(page, 'denied');
+            await page.goto(`${APP_URL}?source=dhmz`);
+            await expect(page.locator('#error-message')).toContainText('Lokacija');
+
+            await page.locator('#location-trigger').click();
+            await page.locator('.location-option[data-value="Zagreb-Maksimir"]').click();
+            await expect(page.locator('#temperature')).toHaveText('4.8');
+
+            // The switch maps the selection to the nearest pljusak station, and a refresh
+            // keeps it.
+            await page.locator('#source-trigger').click();
+            await expect(page.locator('#subtitle-value')).toHaveText('Dubrava');
+            await page.locator('#condition-container').click();
+            await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+            await expect(page.locator('#subtitle-value')).toHaveText('Dubrava');
+            await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        });
+});
+
+test.describe('unexpected failures do not leave the placeholder up', () => {
+    /**
+     * Makes the temperature formatting in render() throw while `window.__breakRender` is
+     * set, by failing toFixed() on the temperature of Zagreb-Grič.
+     */
+    async function breakRender(page, initially) {
+        await page.addInitScript(initially => {
+            window.__breakRender = initially;
+            const toFixed = Number.prototype.toFixed;
+            Number.prototype.toFixed = function (...args) {
+                if (window.__breakRender && Number(this) === 5.2) {
+                    throw new Error('render broken');
+                }
+                return toFixed.apply(this, args);
+            };
+        }, initially);
+    }
+
+    test('an exception while the bundle starts shows the error screen',
+        async ({ page }) => {
+            const console_ = collectConsole(page);
+            // config.js reads the URL with URLSearchParams while it initializes.
+            await page.addInitScript(() => {
+                window.URLSearchParams = function () {
+                    throw new Error('broken at startup');
+                };
+            });
+            await mockNetwork(page);
+            await stubGeolocation(page, 'denied');
+            await page.goto(APP_URL);
+
+            await expect(page.locator('#error')).toBeVisible();
+            await expect(page.locator('#error-message'))
+                .toHaveText('Došlo je do neočekivane greške');
+            await expect(page.locator('#weather')).toBeHidden();
+            await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+            expect(console_.some(l => l.includes('PAGEERROR: broken at startup')))
+                .toBe(true);
+            expect(console_.some(l =>
+                l.includes('Uncaught error') && l.includes('broken at startup'))).toBe(true);
+        });
+
+    test('a render that fails before anything is shown shows the error screen',
+        async ({ page }) => {
+            const console_ = collectConsole(page);
+            await breakRender(page, true);
+            await mockNetwork(page);
+            await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+            await stubGeolocation(page, 'denied');
+            await page.goto(APP_URL);
+
+            await expect(page.locator('#error')).toBeVisible();
+            await expect(page.locator('#error-message'))
+                .toHaveText('Prikaz podataka nije uspio');
+            expect(console_.some(l =>
+                l.includes('Render failed') && l.includes('render broken'))).toBe(true);
+            await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+        });
+
+    test('a render that fails over shown weather keeps it and shows a toast',
+        async ({ page }) => {
+            await breakRender(page, false);
+            await mockNetwork(page);
+            await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+            await stubGeolocation(page, 'denied');
+            await page.goto(APP_URL);
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+
+            await page.evaluate(() => { window.__breakRender = true; });
+            await page.locator('#condition-container').click();
+            await expect(page.locator('#toast')).toBeVisible();
+            await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+            await expect(page.locator('#error')).toBeHidden();
+            await expect(page.locator('#weather')).toBeVisible();
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+        });
+
+    test('a stray rejection before anything is shown shows the error screen',
+        async ({ page }) => {
+            const console_ = collectConsole(page);
+            // The first load never answers.
+            await mockNetwork(page, { dhmz: () => new Promise(() => {}) });
+            await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+            await stubGeolocation(page, 'denied');
+            await page.goto(APP_URL);
+            await expect(page.locator('#widget')).toHaveClass(/refreshing/);
+
+            await page.evaluate(() => {
+                setTimeout(() => Promise.reject(new Error('stray failure')));
+            });
+            await expect(page.locator('#error')).toBeVisible();
+            await expect(page.locator('#error-message'))
+                .toHaveText('Došlo je do neočekivane greške');
+            expect(console_.some(l =>
+                l.includes('Unhandled rejection') && l.includes('stray failure'))).toBe(true);
+            await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+        });
+
+    test('a stray rejection over shown weather is only logged',
+        async ({ page }) => {
+            const console_ = collectConsole(page);
+            await mockNetwork(page);
+            await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+            await stubGeolocation(page, 'denied');
+            await page.goto(APP_URL);
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+
+            await page.evaluate(() => {
+                setTimeout(() => Promise.reject(new Error('stray failure')));
+            });
+            await expect.poll(() => console_.some(l => l.includes('Unhandled rejection')))
+                .toBe(true);
+            await expect(page.locator('#error')).toBeHidden();
+            await expect(page.locator('#weather')).toBeVisible();
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+        });
 });
 
 // =============================================================================
