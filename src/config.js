@@ -91,8 +91,9 @@ export function getSourceConfig() {
 // =============================================================================
 
 /**
- * CORS proxies to try in order (neither vrijeme.hr nor pljusak.com send CORS headers).
+ * CORS proxies (neither vrijeme.hr nor pljusak.com send CORS headers).
  * Each proxy has a name for logging, a baseUrl, and whether to encodeURIComponent the URL.
+ * The preferred proxy is self-hosted and is tried first whenever it is in good standing.
  */
 const CORS_PROXIES = [
     { name: 'morestina', baseUrl: 'https://morestina.net:8080/', encode: false, preferred: true },
@@ -102,95 +103,163 @@ const CORS_PROXIES = [
 ];
 
 /**
- * Two-list proxy selection:
- * - workingProxies: assumed functional, picked randomly for load distribution
- * - failedProxies: have failed recently, retried oldest-first (FIFO)
+ * Time of the most recent failure of each proxy (proxy name -> Date.now() timestamp).
+ * A proxy without an entry, or whose failure is older than PROXY_RECOVERY_MS, is in good
+ * standing. Entries are written as each attempt settles, so concurrent requests see each
+ * other's results and the latest event wins.
  */
-let workingProxies = [...CORS_PROXIES];
-let failedProxies = [];
+const proxyFailures = new Map();
 
-/** Timeout per proxy attempt in milliseconds */
-const PROXY_TIMEOUT_MS = 1000;
+/** How long a failed proxy is put behind the others before it is trusted again (ms) */
+const PROXY_RECOVERY_MS = 5 * 60 * 1000;
 
 /**
- * Fetches a URL via CORS proxy with automatic fallback.
+ * How long to wait for a proxy to produce a valid response before also starting the next
+ * one (ms). The earlier attempt keeps running.
+ */
+const PROXY_HEDGE_DELAY_MS = 1000;
+
+/**
+ * Hard deadline for a single proxy attempt, covering the headers and the whole body (ms).
+ * Sized for a slow mobile link, where TLS setup plus the proxy hop plus a few hundred KB
+ * of body can take several seconds.
+ */
+const PROXY_ATTEMPT_TIMEOUT_MS = 10000;
+
+/**
+ * Returns the proxies in the order a request should try them: proxies in good standing
+ * first (the preferred one, then the rest in random order to spread the load), followed
+ * by recently failed proxies, the one that failed longest ago first.
+ * @returns {Array<Object>}
+ */
+function proxyOrder() {
+    const now = Date.now();
+    const recovered = p => !proxyFailures.has(p.name)
+        || now - proxyFailures.get(p.name) >= PROXY_RECOVERY_MS;
+
+    const good = CORS_PROXIES.filter(recovered);
+    for (let i = good.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [good[i], good[j]] = [good[j], good[i]];
+    }
+    good.sort((a, b) => (b.preferred ? 1 : 0) - (a.preferred ? 1 : 0));
+
+    const failed = CORS_PROXIES.filter(p => !recovered(p))
+        .sort((a, b) => proxyFailures.get(a.name) - proxyFailures.get(b.name));
+    return [...good, ...failed];
+}
+
+/**
+ * Fetches `url` through a single proxy and reads the whole body, all under one deadline.
+ * @param {Object} proxy - Entry of CORS_PROXIES
+ * @param {string} url - The URL to fetch
+ * @param {AbortController} controller - Aborts the attempt; also used for the deadline
+ * @param {((text: string) => void)|null} validate - Throws if the body is unusable
+ * @returns {Promise<string>} The response body
+ */
+async function fetchThroughProxy(proxy, url, controller, validate) {
+    const proxyUrl = proxy.baseUrl + (proxy.encode ? encodeURIComponent(url) : url);
+    const timeoutId = setTimeout(() => controller.abort(), PROXY_ATTEMPT_TIMEOUT_MS);
+    try {
+        const response = await fetch(proxyUrl, { signal: controller.signal });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const text = await response.text();
+        if (validate) {
+            validate(text);
+        }
+        return text;
+    } catch (error) {
+        throw error.name === 'AbortError' ? new Error('timeout') : error;
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+/**
+ * Fetches a URL via CORS proxy, hedging across proxies, and returns the response body.
  *
- * Selection strategy:
- * - If working list is non-empty, pick a random proxy (distributes load)
- * - Otherwise, pick the oldest failed proxy (gives it time to recover)
+ * Proxies are tried in the order given by proxyOrder(). The first attempt starts at
+ * once. If no attempt has produced a valid response PROXY_HEDGE_DELAY_MS after the latest
+ * start, the next proxy is started as well, without aborting the ones in flight. If an
+ * attempt fails while no other is in flight, the next proxy starts right away. The first
+ * valid response wins, and the attempts still in flight are aborted.
  *
- * After each attempt:
- * - Success: proxy returns to working list
- * - Failure: proxy goes to back of failed list
+ * An attempt fails on a network error, a non-OK status, a body rejected by `validate`,
+ * or when it exceeds PROXY_ATTEMPT_TIMEOUT_MS (headers plus body). A failure is recorded
+ * in proxyFailures, which puts the proxy behind the others for PROXY_RECOVERY_MS; a
+ * success clears the record. An attempt aborted because another proxy won is recorded as
+ * neither.
  *
  * @param {string} url - The URL to fetch
- * @param {RequestInit} [options] - Optional fetch options (will be merged with abort signal)
- * @param {((response: Response) => Promise<void>)|null} [validate] - Optional async
- *        validator called with a cloned response. If it throws, the proxy is
- *        treated as failed and the next one is tried.
- * @returns {Promise<Response>} The response from the first successful proxy
- * @throws {Error} If all proxies fail
+ * @param {Object} [options]
+ * @param {((text: string) => void)|null} [options.validate] - Called with the body of
+ *        each OK response; if it throws, that attempt counts as failed.
+ * @param {boolean} [options.updateRanking=true] - Whether the outcome of the attempts
+ *        updates proxyFailures. Pass false for upstreams whose own errors would otherwise
+ *        be blamed on the proxy.
+ * @param {number} [options.maxAttempts] - Try at most this many proxies (default: all)
+ * @returns {Promise<string>} The body of the first valid response
+ * @throws {Error} If every attempted proxy fails
  */
-export async function fetchViaProxy(url, options = {}, validate = null) {
+export function fetchViaProxy(url, {
+    validate = null, updateRanking = true, maxAttempts = CORS_PROXIES.length,
+} = {}) {
+    const queue = proxyOrder().slice(0, maxAttempts);
+    const inFlight = new Map();  // proxy -> AbortController
     const errors = [];
+    let hedgeTimer = null;
+    let settled = false;
 
-    // Snapshot globals - work on local copies to avoid interference from concurrent requests
-    let localWorking = [...workingProxies];
-    let localFailed = [...failedProxies];
-    const totalProxies = localWorking.length + localFailed.length;
-
-    for (let attempt = 0; attempt < totalProxies; attempt++) {
-        // Pick proxy: preferred from working, then random from working,
-        // then oldest from failed
-        let proxy;
-        const prefIdx = localWorking.findIndex(p => p.preferred);
-        if (prefIdx !== -1) {
-            proxy = localWorking.splice(prefIdx, 1)[0];
-        } else if (localWorking.length > 0) {
-            const idx = Math.floor(Math.random() * localWorking.length);
-            proxy = localWorking.splice(idx, 1)[0];
-        } else {
-            proxy = localFailed.shift();
+    return new Promise((resolve, reject) => {
+        function startNext() {
+            clearTimeout(hedgeTimer);
+            const proxy = queue.shift();
+            if (inFlight.size > 0) {
+                log(`Proxy ${proxy.name}: starting alongside ${[...inFlight.keys()]
+                    .map(p => p.name).join(', ')}`);
+            }
+            const controller = new AbortController();
+            inFlight.set(proxy, controller);
+            hedgeTimer = queue.length > 0
+                ? setTimeout(startNext, PROXY_HEDGE_DELAY_MS)
+                : null;
+            fetchThroughProxy(proxy, url, controller, validate)
+                .then(text => onSuccess(proxy, text), error => onFailure(proxy, error));
         }
 
-        const proxyUrl = proxy.baseUrl + (proxy.encode ? encodeURIComponent(url) : url);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
-
-        try {
-            const response = await fetch(proxyUrl, {
-                ...options,
-                signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
-            }
-
-            if (validate) {
-                await validate(response.clone());
-            }
-
+        function onSuccess(proxy, text) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(hedgeTimer);
+            inFlight.delete(proxy);
             log(`Proxy ${proxy.name}: success`);
-            localWorking.push(proxy);
-            // Update globals with our local state (last concurrent request wins)
-            workingProxies = localWorking;
-            failedProxies = localFailed;
-            return response;
-        } catch (error) {
-            clearTimeout(timeoutId);
-            const reason = error.name === 'AbortError' ? 'timeout' : error.message;
-            warn(`Proxy ${proxy.name}: ${reason}`);
-            errors.push(`${proxy.name}: ${reason}`);
-            localFailed.push(proxy);
+            if (updateRanking) proxyFailures.delete(proxy.name);
+            for (const [loser, controller] of inFlight) {
+                log(`Proxy ${loser.name}: canceled, ${proxy.name} answered first`);
+                controller.abort();
+            }
+            resolve(text);
         }
-    }
 
-    // All failed - still update globals so future requests know the state
-    workingProxies = localWorking;
-    failedProxies = localFailed;
-    throw new Error(`All proxies failed: ${errors.join(', ')}`);
+        function onFailure(proxy, error) {
+            if (settled) return;
+            inFlight.delete(proxy);
+            warn(`Proxy ${proxy.name}: ${error.message}`);
+            errors.push(`${proxy.name}: ${error.message}`);
+            if (updateRanking) proxyFailures.set(proxy.name, Date.now());
+            if (inFlight.size > 0) return;
+            if (queue.length > 0) {
+                startNext();
+            } else {
+                settled = true;
+                reject(new Error(`All proxies failed: ${errors.join(', ')}`));
+            }
+        }
+
+        startNext();
+    });
 }
 
 // =============================================================================

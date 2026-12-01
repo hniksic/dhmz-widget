@@ -47,10 +47,9 @@ async function fetchWeatherData({ skipRender = false, forceRender = false } = {}
     log(`Fetching from ${source}...`);
 
     try {
-        const response = await fetchViaProxy(
-            config.url + cacheBuster, {}, config.parser.validate
+        const responseText = await fetchViaProxy(
+            config.url + cacheBuster, { validate: config.parser.validate }
         );
-        const responseText = await response.text();
 
         // If the user switched sources while we were fetching, drop the
         // stale response - the parser would mismatch and the new source's

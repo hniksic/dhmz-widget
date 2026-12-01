@@ -201,9 +201,10 @@ const YRNO_MAX_DISTANCE_KM = 5;
 async function searchYrnoLocation(query, lat, lon) {
     try {
         const apiUrl = `https://www.yr.no/api/v0/locations/Search?q=${encodeURIComponent(query)}&language=en`;
-        const response = await fetchViaProxy(apiUrl);
-        // fetchViaProxy throws on HTTP error, so we don't need to check response.ok
-        const data = await response.json();
+        // yr.no's own errors must not count against the proxies used for weather data,
+        // and since the forecast link has a fallback, two proxies are enough.
+        const text = await fetchViaProxy(apiUrl, { updateRanking: false, maxAttempts: 2 });
+        const data = JSON.parse(text);
         const locations = data?._embedded?.location;
         if (!locations?.length) return null;
         let closest = null;

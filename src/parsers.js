@@ -83,11 +83,10 @@ function parseNumberOrNull(value) {
  */
 export const DhmzParser = {
     /**
-     * Validates that a proxy response looks like DHMZ XML.
-     * @param {Response} response
+     * Validates that a proxy response body looks like DHMZ XML.
+     * @param {string} text - Response body
      */
-    async validate(response) {
-        const text = await response.text();
+    validate(text) {
         if (!text.startsWith('<?xml')) {
             throw new Error('not XML');
         }
@@ -234,11 +233,10 @@ export const DhmzParser = {
  */
 export const PljusakParser = {
     /**
-     * Validates that a proxy response looks like pljusak.com data.
-     * @param {Response} response
+     * Validates that a proxy response body looks like pljusak.com data.
+     * @param {string} text - Response body
      */
-    async validate(response) {
-        const text = await response.text();
+    validate(text) {
         if (!text.includes('var podaci')) {
             throw new Error('missing podaci data');
         }

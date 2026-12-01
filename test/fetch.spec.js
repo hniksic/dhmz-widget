@@ -1,8 +1,8 @@
 /**
  * Fetch and proxy resilience: a refresh whose response body stalls, how proxy failures
- * affect later proxy choice, and what a failed source toggle leaves on screen. Tests
- * marked "control" run the same scenario without the fault, to show that the scenario
- * itself is sound.
+ * affect later proxy choice, hedging across slow proxies, and what a failed source
+ * toggle leaves on screen. Tests marked "control" run the same scenario without the
+ * fault, to show that the scenario itself is sound.
  */
 
 import { test, expect } from '@playwright/test';
@@ -49,8 +49,9 @@ async function waitForYrnoLookup(lines) {
  * itself: headers arrive at once (200), the body sends the first half of `body` and then
  * either stalls forever (`mode: 'stall'`) or sends the rest after `finishMs`
  * (`mode: 'slow'`). The body errors with an AbortError when the request's signal aborts,
- * as a real fetch body would. All other requests go to the real fetch and thus to the
- * route mocks.
+ * as a real fetch body would. With `sticky: true` the arming applies to every later
+ * vrijeme.hr request until it is cleared. All other requests go to the real fetch and
+ * thus to the route mocks.
  *
  * `window.__stall.events` records what happened to the armed request.
  */
@@ -63,9 +64,9 @@ async function installBodyStall(page) {
             if (!state.armed || !url.includes('vrijeme.hr')) {
                 return realFetch(input, init);
             }
-            const { mode, finishMs, body: text } = state.armed;
+            const { mode, finishMs, body: text, sticky } = state.armed;
             const half = Math.floor(text.length / 2);
-            state.armed = null;
+            if (!sticky) state.armed = null;
             const signal = init.signal;
             const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
             if (signal?.aborted) return Promise.reject(abortError());
@@ -131,7 +132,8 @@ test('refresh recovers when the response body stalls', async ({ page }) => {
     await expect.poll(() => page.evaluate(() => window.__stall.events))
         .toEqual(expect.arrayContaining(['headers', 'first-chunk']));
 
-    // With four proxies and a 1s per-proxy timeout, a refresh must finish well within 6s.
+    // Another proxy is started while the body is stalled, so the refresh must finish well
+    // within 6s.
     await expect.soft(page.locator('#widget')).not.toHaveClass(/refreshing/, { timeout: 6000 });
     test.info().annotations.push({
         type: 'stalled request events',
@@ -144,6 +146,39 @@ test('refresh recovers when the response body stalls', async ({ page }) => {
     // one.
     await page.locator('#condition-container').click();
     await expect.poll(() => fetchStarts(lines), { timeout: 2000 }).toBe(before + 2);
+});
+
+test('refresh fails cleanly when every proxy stalls mid-body', async ({ page }) => {
+    const lines = collectConsole(page);
+    // The fake clock runs at normal speed, so the proxies are started as usual; jumping
+    // ahead then lets the per-attempt deadline pass without waiting for it.
+    await page.clock.install();
+    await mockNetwork(page);
+    await installBodyStall(page);
+    await loadDhmz(page);
+
+    await page.evaluate(body => {
+        window.__stall.armed = { mode: 'stall', body, sticky: true };
+    }, dhmzXml());
+    const before = fetchStarts(lines);
+    await page.locator('#condition-container').click();
+    await expect.poll(() => fetchStarts(lines)).toBe(before + 1);
+    // Every proxy has been started and is stuck in the middle of its body.
+    const count = (event) => page.evaluate(
+        e => window.__stall.events.filter(x => x === e).length, event);
+    await expect.poll(() => count('first-chunk'), { timeout: 5000 }).toBe(4);
+    await expect(page.locator('#widget')).toHaveClass(/refreshing/);
+
+    await page.clock.fastForward('00:30');
+    await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+    expect(await count('aborted')).toBe(4);
+    expect(lines.some(l => l.includes('All proxies failed'))).toBe(true);
+    // The old data stays up.
+    await expect(page.locator('#temperature')).toHaveText('5.2');
+
+    // The dedupe guard was released: the next tap fetches and succeeds.
+    await page.evaluate(() => { window.__stall.armed = null; });
+    await tapRefresh(page, lines);
 });
 
 // =============================================================================
@@ -209,10 +244,13 @@ test('morestina is used again some time after a single failure', async ({ page }
     expect(dhmz()[seen]).toBe('morestina');
 });
 
-for (const [label, reply] of [
-    ['non-2xx', { status: 500, body: 'Internal Server Error' }],
+// The slow reply makes the app hedge to a second proxy, which answers first, so the
+// morestina attempt is canceled rather than failed.
+for (const [label, reply, morestinaLog] of [
+    ['non-2xx', { status: 500, body: 'Internal Server Error' }, /Proxy morestina: HTTP 500/],
     ['slow', { delayMs: 1500, contentType: 'application/json',
-               body: JSON.stringify({ _embedded: { location: [] } }) }],
+               body: JSON.stringify({ _embedded: { location: [] } }) },
+     /Proxy morestina: (timeout|canceled)/],
 ]) {
     test(`a ${label} yr.no lookup does not demote the proxy for weather`,
         async ({ page }) => {
@@ -227,9 +265,10 @@ for (const [label, reply] of [
             await waitForYrnoLookup(lines);
             const yrno = requests.filter(r => r.upstream === 'yrno').map(r => r.proxy);
             test.info().annotations.push({ type: 'yr.no proxies', description: yrno.join(', ') });
-            // The lookup failed on morestina and succeeded through another proxy.
+            // The lookup did not get its answer from morestina and went through another
+            // proxy.
             expect(yrno[0]).toBe('morestina');
-            expect(lines.some(l => /Proxy morestina: (HTTP 500|timeout)/.test(l))).toBe(true);
+            expect(lines.some(l => morestinaLog.test(l))).toBe(true);
 
             await tapRefresh(page, lines);
             const dhmz = requests.filter(r => r.upstream === 'dhmz').map(r => r.proxy);
@@ -237,6 +276,53 @@ for (const [label, reply] of [
             expect(dhmz).toEqual(['morestina', 'morestina']);
         });
 }
+
+// =============================================================================
+// HEDGING ACROSS SLOW PROXIES
+// =============================================================================
+
+test('the load succeeds when every proxy takes 2.5s to answer', async ({ page }) => {
+    const lines = collectConsole(page);
+    const requests = await mockNetwork(page, {
+        dhmz: () => ({ body: dhmzXml(), delayMs: 2500 }),
+    });
+    await loadDhmz(page);
+
+    const dhmz = requests.filter(r => r.upstream === 'dhmz').map(r => r.proxy);
+    test.info().annotations.push({ type: 'dhmz proxies', description: dhmz.join(', ') });
+    // The first proxy answered first; later ones were started about a second apart while
+    // it was still working.
+    expect(dhmz[0]).toBe('morestina');
+    expect(dhmz).toHaveLength(3);
+    expect(lines.some(l => l.includes('Proxy morestina: success'))).toBe(true);
+    expect(lines.some(l => l.includes('All proxies failed'))).toBe(false);
+});
+
+test('a slow preferred proxy loses to a faster one and is not demoted',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const requests = await mockNetwork(page, {
+            dhmz: ({ proxy, n }) => (proxy === 'morestina' && n === 1)
+                ? { body: dhmzXml(), delayMs: 3000 }
+                : dhmzXml(),
+        });
+        const start = Date.now();
+        await loadDhmz(page);
+        // The second proxy's answer is shown without waiting for morestina's.
+        expect(Date.now() - start).toBeLessThan(2500);
+
+        const dhmz = () => requests.filter(r => r.upstream === 'dhmz').map(r => r.proxy);
+        expect(dhmz()).toHaveLength(2);
+        expect(dhmz()[0]).toBe('morestina');
+        expect(lines.some(l => l.includes(`Proxy ${dhmz()[1]}: success`))).toBe(true);
+        expect(lines.some(l => l.includes('Proxy morestina: canceled'))).toBe(true);
+        expect(lines.some(l => /Proxy morestina: (timeout|HTTP)/.test(l))).toBe(false);
+
+        // Losing the race does not count as a failure: the next refresh starts with
+        // morestina again.
+        await tapRefresh(page, lines);
+        expect(dhmz()[2]).toBe('morestina');
+    });
 
 // =============================================================================
 // FAILED SOURCE TOGGLE
