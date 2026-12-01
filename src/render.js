@@ -29,6 +29,16 @@ let currentlyDisplayedStation = null;
 /** Key data fields from last render, for detecting unchanged data. Null as above. */
 let lastRenderedData = null;
 
+/**
+ * Source and name of the station whose condition text is in #condition, as
+ * "source:name", or null while #condition holds its initial placeholder. Lets a
+ * re-render of the same station keep the previous text until the new one is ready.
+ */
+let conditionShownFor = null;
+
+/** #condition before any text is shown: a non-breaking space, as in index.html */
+const CONDITION_PLACEHOLDER = '\u00a0';
+
 /** Returns the name of the currently displayed station */
 export function getCurrentlyDisplayedStation() {
     return currentlyDisplayedStation;
@@ -37,10 +47,13 @@ export function getCurrentlyDisplayedStation() {
 /**
  * Forgets the last rendered station. Called when an error or status message replaces
  * or covers the weather, so the next render of any station is not skipped as unchanged.
+ * Also invalidates a render still waiting for asynchronous results, so that it does not
+ * write to the weather display behind the message.
  */
 function forgetRenderedStation() {
     currentlyDisplayedStation = null;
     lastRenderedData = null;
+    renderGeneration++;
 }
 
 /**
@@ -136,14 +149,18 @@ function renderMeasurementTime(measurementTime) {
 
 /**
  * Renders weather data to the widget.
- * Fetches weather conditions for enhanced condition descriptions.
+ *
+ * Everything that comes from the station data is written synchronously. For pljusak.com
+ * stations the condition text is generated as the last step, once weather conditions
+ * fetched in the background have arrived or failed.
  * @param {StationData} station
  * @param {number|null} distance - Distance to station in km (only for "nearest" mode)
  */
 async function render(station, distance) {
-    // Increment render generation to invalidate any pending async operations.
-    // All async operations in this function must check `thisRender === renderGeneration`
-    // before writing to the DOM to prevent stale updates.
+    // Increment render generation to invalidate any pending async operations. A newer
+    // render, an error and a status message all increment it. Every DOM write that
+    // follows an `await` or happens in a callback must first check
+    // `thisRender === renderGeneration`, so that a superseded render writes nothing.
     const thisRender = ++renderGeneration;
 
     // Track currently displayed station and data to avoid redundant renders
@@ -165,7 +182,7 @@ async function render(station, distance) {
     document.getElementById('pressure-container').classList.add('empty');
     document.getElementById('wind-container').classList.add('empty');
 
-    // Parse station name for city stations (e.g., "Zagreb-Grič" → "Zagreb" + "Grič")
+    // Parse station name for city stations (e.g., "Zagreb-Grič" -> "Zagreb" + "Grič")
     const { title, subtitle } = parseStationName(station.name);
     setText('title', title);
     setText('temperature', station.temperature.toFixed(1));
@@ -190,33 +207,17 @@ async function render(station, distance) {
         distanceWarning.hidden = true;
     }
 
-    // Display initial condition (may be updated later with weather conditions)
-    let condition = station.condition;
-    if (condition) {
-        setText('condition', condition.charAt(0).toUpperCase() + condition.slice(1));
-    } else {
-        setText('condition', '—');
+    // DHMZ supplies the condition text with the data. For pljusak.com it is generated at
+    // the end of the render; until then, a re-render of the same station keeps its
+    // previous text, while another station's text gives way to the placeholder.
+    const conditionKey = `${DATA_SOURCE}:${station.name}`;
+    if (DATA_SOURCE !== 'pljusak') {
+        showCondition(station.condition, conditionKey);
+    } else if (conditionShownFor !== null && conditionShownFor !== conditionKey) {
+        setText('condition', CONDITION_PLACEHOLDER);
+        conditionShownFor = null;
     }
     show('condition-container');
-
-    // For pljusak.com stations, fetch weather conditions for enhanced NLG descriptions.
-    // The weather API is fetched in the background and only used for the condition text.
-    // The numbers (temperature, humidity, etc.) are solely from pljusak.com/DHMZ.
-    // This is done after initial render to avoid delaying the UI.
-    if (DATA_SOURCE === 'pljusak' && isFinite(station.lat) && isFinite(station.lon)) {
-        const weather = await fetchCurrentWeather(station.lat, station.lon);
-        // Guard against race condition: only update if this is still the active render
-        if (weather !== null && thisRender === renderGeneration) {
-            condition = generateWeatherDescription(
-                station.temperature,
-                station.humidity,
-                station.windSpeed,
-                null,
-                weather
-            );
-            setText('condition', condition.charAt(0).toUpperCase() + condition.slice(1));
-        }
-    }
 
     if (station.humidity !== null) {
         setText('humidity', station.humidity);
@@ -252,6 +253,39 @@ async function render(station, distance) {
     }
 
     show('weather');
+
+    // pljusak.com reports no conditions, so the condition text is generated from the
+    // measured values, enhanced with weather conditions from the weather API. The API is
+    // only used for the condition text; the numbers (temperature, humidity, etc.) are
+    // solely from pljusak.com/DHMZ. The text is set once per render: from the weather
+    // conditions if they arrive, or from the measured values alone if the request fails
+    // or times out (fetchCurrentWeather() has its own timeout). It is the last step so
+    // that nothing else waits for it. Each render generates a new text, so a forced
+    // render (tap to refresh) rephrases it.
+    if (DATA_SOURCE === 'pljusak') {
+        const weather = await fetchCurrentWeather(station.lat, station.lon);
+        if (thisRender !== renderGeneration) return;
+        const condition = generateWeatherDescription(
+            station.temperature,
+            station.humidity,
+            station.windSpeed,
+            null,
+            weather
+        );
+        showCondition(condition, conditionKey);
+    }
+}
+
+/**
+ * Displays a condition text, capitalized, or a dash if there is none.
+ * @param {string|null} condition
+ * @param {string} key - Source and station name, as stored in conditionShownFor
+ */
+function showCondition(condition, key) {
+    setText('condition', condition
+        ? condition.charAt(0).toUpperCase() + condition.slice(1)
+        : '—');
+    conditionShownFor = key;
 }
 
 /**

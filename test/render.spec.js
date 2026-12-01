@@ -135,16 +135,21 @@ test('a stale render does not overwrite a newer one', async ({ page }) => {
     await expect(page.locator('#temperature')).toHaveText('14.4');
     await expect(page.locator('#humidity')).toHaveText('60');
     await expect(page.locator('#forecast-link')).toBeVisible();
+    await expect.poll(() => count(lines, 'Weather: WMO')).toBe(1);
+    const conditionY = await page.locator('#condition').textContent();
 
-    // Let X's render resume. Its reverse geocoding request is issued after it has written
-    // the details, so once it is seen, X's writes (if any) are done.
+    // Let X's render resume. Open-Meteo is the last thing a render waits for, so once
+    // X's answer has been processed (logged, or failed if it timed out), X's writes (if
+    // any) are done.
     firstOpenMeteo.open();
-    await expect.poll(() => requests.some(r =>
-        r.upstream === 'nominatim' && r.url.includes('lat=45.801'))).toBe(true);
+    await expect.poll(() => count(lines, 'Weather: WMO')
+        + count(lines, 'Failed to fetch weather')).toBe(2);
     // Wait for X's yr.no lookup to finish too (Y's ended the same way earlier), so that
     // the forecast link check below sees the final state.
     await expect.poll(() => count(lines, 'yr.no: no close match')).toBe(2);
 
+    await expect.soft(page.locator('#condition')).toHaveText(conditionY,
+        { timeout: 500 });
     await expect.soft(page.locator('#title')).toHaveText('Split', { timeout: 500 });
     await expect.soft(page.locator('#temperature')).toHaveText('14.4', { timeout: 500 });
     await expect.soft(page.locator('#humidity')).toHaveText('60', { timeout: 500 });
@@ -152,6 +157,40 @@ test('a stale render does not overwrite a newer one', async ({ page }) => {
     await expect.soft(page.locator('#wind')).toHaveText('4.2 m/s SE', { timeout: 500 });
     await expect.soft(page.locator('#forecast-link')).toBeVisible({ timeout: 2000 });
 });
+
+test('an error shown while a render waits for Open-Meteo stays up',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const openMeteo = gate();
+        const requests = await mockNetwork(page, {
+            openMeteo: async () => { await openMeteo.promise; return openMeteoReply(); },
+        });
+        await seedStorage(page, { source: 'pljusak', location: 'Zagreb, Trešnjevka' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        // The station is rendering and waiting on Open-Meteo.
+        await expect(page.locator('#temperature')).toHaveText('5.6');
+        await expect.poll(() => requests.some(r => r.upstream === 'openMeteo')).toBe(true);
+        const conditionBefore = await page.locator('#condition').textContent();
+
+        // Pick "Najbliža"; geolocation is denied, so the error screen replaces the
+        // weather.
+        await page.locator('#location-trigger').click();
+        await page.locator('.location-option[data-value="Najbliža"]').click();
+        await expect(page.locator('#error')).toBeVisible();
+        await expect(page.locator('#error-message'))
+            .toContainText('Lokacija je onemogućena');
+
+        // Let the superseded render resume; it must not touch the display.
+        openMeteo.open();
+        await expect.poll(() => count(lines, 'Weather: WMO')
+            + count(lines, 'Failed to fetch weather')).toBe(1);
+        await expect.soft(page.locator('#error')).toBeVisible({ timeout: 500 });
+        await expect.soft(page.locator('#weather')).toBeHidden({ timeout: 500 });
+        await expect.soft(page.locator('#condition')).toHaveText(conditionBefore,
+            { timeout: 500 });
+    });
 
 test('control: switching stations after X finished shows Y consistently',
     async ({ page }) => {
@@ -328,6 +367,81 @@ test('the pljusak condition line is set once per load', async ({ page }) => {
     console.log('condition texts:', JSON.stringify(log));
     expect(log.map(e => e.text)).toHaveLength(1);
 });
+
+test('without Open-Meteo the condition line is set once from the measured values',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        await mockNetwork(page, { openMeteo: { status: 500, body: 'error' } });
+        await recordConditionText(page);
+        await seedStorage(page, { source: 'pljusak', location: 'Zagreb, Trešnjevka' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        await expect.poll(() => count(lines, 'Open-Meteo API error')).toBe(1);
+        await expect(page.locator('#condition')).not.toHaveText(/^\s*$|^—$/);
+        const log = await page.evaluate(() => window.__conditionLog);
+        expect(log).toHaveLength(1);
+    });
+
+test('when Open-Meteo times out the condition line is set from the measured values',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const openMeteo = gate();
+        await mockNetwork(page, {
+            openMeteo: async () => { await openMeteo.promise; return openMeteoReply(); },
+        });
+        await recordConditionText(page);
+        await seedStorage(page, { source: 'pljusak', location: 'Zagreb, Trešnjevka' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        // The details are up while the condition line waits on its placeholder.
+        await expect(page.locator('#humidity')).toHaveText('78');
+        expect(await page.evaluate(() => window.__conditionLog)).toHaveLength(0);
+
+        await expect.poll(() => count(lines, 'Failed to fetch weather: timeout'),
+            { timeout: 10000 }).toBe(1);
+        await expect(page.locator('#condition')).not.toHaveText(/^\s*$|^—$/);
+        expect(await page.evaluate(() => window.__conditionLog)).toHaveLength(1);
+    });
+
+test('a re-render of the same station keeps the text until the new one is ready',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const secondOpenMeteo = gate();
+        const requests = await mockNetwork(page, {
+            pljusak: () => pljusakHtml({ time: new Date(T0 - 2 * 60 * 1000) }),
+            openMeteo: async ({ n }) => {
+                if (n === 2) await secondOpenMeteo.promise;
+                return openMeteoReply(95);
+            },
+        });
+        await recordConditionText(page);
+        await seedStorage(page, { source: 'pljusak', location: 'Zagreb, Trešnjevka' });
+        await stubGeolocation(page, 'denied');
+        await page.clock.setFixedTime(T0);
+        await page.goto(APP_URL);
+
+        await expect.poll(() => count(lines, 'Weather: WMO 95')).toBe(1);
+        const first = await page.locator('#condition').textContent();
+
+        // Past the Open-Meteo cache lifetime, so the re-render has to wait for it again.
+        await page.clock.setFixedTime(T0 + 16 * 60 * 1000);
+        await page.locator('#condition-container').click();
+        await expect.poll(() => count(lines, 'Displaying:')).toBe(2);
+        await expect.poll(() => requests.filter(r => r.upstream === 'openMeteo').length)
+            .toBe(2);
+        await expect(page.locator('#condition')).toHaveText(first);
+
+        secondOpenMeteo.open();
+        await expect.poll(() => count(lines, 'Weather: WMO 95')).toBe(2);
+        const log = await page.evaluate(() => window.__conditionLog);
+        // The first text, then possibly a rephrased one; never a blank in between.
+        expect(log.length).toBeGreaterThanOrEqual(1);
+        expect(log.length).toBeLessThanOrEqual(2);
+        expect(log[0].text).toBe(first);
+        for (const { text } of log) expect(text).not.toMatch(/^\s*$|^—$/);
+    });
 
 test('control: the DHMZ condition line is set once per load', async ({ page }) => {
     await mockNetwork(page);

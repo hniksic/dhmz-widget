@@ -6,7 +6,6 @@
 
 import { DATA_SOURCES } from './config.js';
 import { warn } from './log.js';
-import { generateWeatherDescription } from './nlg.js';
 
 // =============================================================================
 // HELPER FUNCTIONS
@@ -450,27 +449,13 @@ export const PljusakParser = {
                 pressureTrend: parseNumberOrNull(entry[I.PRESSURE_TREND]),
                 windDirection: (typeof windDirection === 'string' && windDirection) || null,
                 windSpeed,
-                condition: this.generateDescription(temperature, humidity, windSpeed, null),
+                // pljusak.com reports no conditions; the render generates the text
+                condition: null,
                 measurementTime
             };
         }
 
         return result;
-    },
-
-    /**
-     * Generates a weather description based on measured values.
-     * Used because pljusak.com doesn't provide condition text.
-     *
-     * @param {number} temp - Temperature in °C
-     * @param {number|null} humidity - Relative humidity in %
-     * @param {number|null} windSpeed - Wind speed in m/s
-     * @param {number|null} dewpoint - Dewpoint temperature in °C
-     * @param {number|null} [weatherCode=null] - WMO weather code (optional, for enhanced descriptions)
-     * @returns {string} Weather description in Croatian
-     */
-    generateDescription(temp, humidity, windSpeed, dewpoint, weatherCode = null) {
-        return generateWeatherDescription(temp, humidity, windSpeed, dewpoint, weatherCode);
     },
 
     /**

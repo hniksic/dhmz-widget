@@ -23,6 +23,13 @@ const conditionsCache = new Map();
 /** Cache duration: 15 minutes */
 const CACHE_DURATION_MS = 15 * 60 * 1000;
 
+/**
+ * Deadline for an Open-Meteo request, covering the headers and the body (ms). The API
+ * usually answers in well under a second; four seconds leave room for connection setup
+ * on a slow mobile link without leaving the condition text waiting for long.
+ */
+const REQUEST_TIMEOUT_MS = 4000;
+
 // =============================================================================
 // WMO WEATHER CODE PARSING
 // =============================================================================
@@ -142,7 +149,8 @@ function parseWeatherCode(code) {
  *
  * @param {number} lat - Latitude
  * @param {number} lon - Longitude
- * @returns {Promise<WeatherConditions|null>} Weather conditions or null on error
+ * @returns {Promise<WeatherConditions|null>} Weather conditions, or null on error or
+ *          when the request exceeds REQUEST_TIMEOUT_MS
  */
 export async function fetchCurrentWeather(lat, lon) {
     if (!isFinite(lat) || !isFinite(lon)) {
@@ -160,9 +168,11 @@ export async function fetchCurrentWeather(lat, lon) {
         return cached.conditions;
     }
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${roundedLat}&longitude=${roundedLon}&current=weather_code`;
-        const response = await fetch(url);
+        const response = await fetch(url, { signal: controller.signal });
 
         if (!response.ok) {
             warn('Open-Meteo API error:', response.status);
@@ -182,8 +192,11 @@ export async function fetchCurrentWeather(lat, lon) {
         conditionsCache.set(cacheKey, { conditions, timestamp: Date.now() });
         return conditions;
     } catch (error) {
-        warn('Failed to fetch weather:', error.message);
+        const message = error.name === 'AbortError' ? 'timeout' : error.message;
+        warn('Failed to fetch weather:', message);
         return null;
+    } finally {
+        clearTimeout(timeoutId);
     }
 }
 

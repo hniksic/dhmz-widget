@@ -435,6 +435,7 @@ export function getSelectedLocationCoords() {
  * @property {number|null} pressureTrend - Pressure tendency (+/- value)
  * @property {string|null} windDirection - Wind direction
  * @property {number|null} windSpeed - Wind speed in m/s
- * @property {string|null} condition - Weather condition description
+ * @property {string|null} condition - Weather condition description, or null if the
+ *           source supplies none (always null for pljusak.com)
  * @property {Date|null} measurementTime - When the measurement was taken
  */
