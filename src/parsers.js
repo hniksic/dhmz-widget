@@ -459,14 +459,14 @@ export const PljusakParser = {
     },
 
     /**
-     * Formats measurement time for display (minute precision).
+     * Formats measurement time for display (minute precision), as the Zagreb wall-clock
+     * time that pljusak.com reports regardless of the device's timezone.
      * @param {Date} date
      * @returns {string} e.g., "19:05"
      */
     formatTime(date) {
-        const hours = date.getHours().toString().padStart(2, '0');
-        const minutes = date.getMinutes().toString().padStart(2, '0');
-        return `${hours}:${minutes}`;
+        const { hour, minute } = zagrebWallClock(date);
+        return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
     }
 };
 

@@ -133,3 +133,17 @@ test('a station named __proto__ does not alter lookups of other keys', t => {
     assert.equal(stations['temperature'], undefined);
     assert.equal(stations['name'], undefined);
 });
+
+test('the time label shows Zagreb wall-clock time on a device in another timezone', () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+        // 2026-12-01 13:05 in Europe/Zagreb, 07:05 in New York
+        const date = new Date(Date.UTC(2026, 11, 1, 12, 5));
+        assert.equal(date.getHours(), 7);
+        assert.equal(PljusakParser.formatTime(date), '13:05');
+    } finally {
+        if (savedTz === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTz;
+    }
+});

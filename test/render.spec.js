@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test';
 import {
     APP_URL, mockNetwork, seedStorage, stubGeolocation, collectConsole,
-    dhmzXml, pljusakHtml,
+    dhmzXml, pljusakHtml, zagrebParts,
 } from './helpers.js';
 
 // =============================================================================
@@ -330,6 +330,26 @@ test('DHMZ control: changed data with an old timestamp is marked stale',
         await expect(page.locator('#time')).toHaveText('10h');
         await expect(page.locator('#time')).toHaveClass(/stale/);
     });
+
+// =============================================================================
+// Time label on a device outside Croatia
+// =============================================================================
+
+test.describe('pljusak on a device in another timezone', () => {
+    test.use({ timezoneId: 'America/New_York' });
+
+    test('the pljusak time label shows the Zagreb wall-clock time', async ({ page }) => {
+        const time = new Date(Date.now() - 2 * 60 * 1000);
+        await mockNetwork(page, { pljusak: () => pljusakHtml({ time }) });
+        await seedStorage(page, { source: 'pljusak', location: 'Zagreb, Trešnjevka' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        await expect(page.locator('#temperature')).toHaveText('5.6');
+        const p = zagrebParts(time);
+        await expect(page.locator('#time')).toHaveText(`${p.hour}:${p.minute}`);
+    });
+});
 
 // =============================================================================
 // The condition line
