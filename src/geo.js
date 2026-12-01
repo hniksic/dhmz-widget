@@ -9,7 +9,6 @@ import {
     NEAREST_LOCATION, getSourceConfig, fetchViaProxy, cachedStations,
     hasSelectedLocation, getSelectedLocation, setSelectedLocation
 } from './config.js';
-import { getCurrentlyDisplayedStation } from './render.js';
 import { log, warn } from './log.js';
 
 // =============================================================================
@@ -144,14 +143,11 @@ export const Geolocation = {
                 if (self.onUpdate) self.onUpdate();
                 // cachedStations is null while no data has been loaded yet, e.g. when the
                 // first fetch failed and the user picked "Najbliža" on the error screen.
+                // Re-rendering also when the nearest station is the one displayed keeps
+                // the distance warning current; renderSelectedStation() skips the full
+                // render when the station's data is unchanged.
                 if (getSelectedLocation() === NEAREST_LOCATION && self.onRender && cachedStations) {
-                    // Only re-render if the nearest station is different from what's
-                    // displayed. While an error or status message is shown, no station
-                    // counts as displayed, so the render always happens.
-                    const nearest = findNearestStation(cachedStations, self.coords.lat, self.coords.lon);
-                    if (!nearest || nearest.name !== getCurrentlyDisplayedStation()) {
-                        self.onRender();
-                    }
+                    self.onRender();
                 }
             },
             (error) => {

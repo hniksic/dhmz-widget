@@ -332,6 +332,59 @@ test('DHMZ control: changed data with an old timestamp is marked stale',
     });
 
 // =============================================================================
+// Distance warning when the render is skipped
+// =============================================================================
+
+/**
+ * Replaces navigator.geolocation with a stub that reports window.__position, which the
+ * test can change between refreshes.
+ */
+async function stubMovableGeolocation(page, position) {
+    await page.addInitScript(position => {
+        window.__position = position;
+        const getCurrentPosition = success => {
+            setTimeout(() => success({
+                coords: { latitude: window.__position.lat, longitude: window.__position.lon },
+            }), 0);
+        };
+        Object.defineProperty(navigator, 'geolocation', {
+            configurable: true,
+            value: { getCurrentPosition },
+        });
+    }, position);
+}
+
+test('the distance warning follows the user when the nearest station is unchanged',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const requests = await mockNetwork(page, {
+            dhmz: () => dhmzXml({ time: new Date(T0) }),
+        });
+        await seedStorage(page, { source: 'dhmz', location: 'Najbliža' });
+        // Due west of Zagreb-Grič, which stays the nearest station: 30 km, then 50 km
+        // away.
+        await stubMovableGeolocation(page, { lat: 45.814, lon: 15.585 });
+        await page.clock.setFixedTime(T0);
+        await page.goto(APP_URL);
+
+        await expect(page.locator('#title')).toHaveText('Zagreb');
+        await expect(page.locator('#distance-warning')).toBeVisible();
+        await expect(page.locator('#distance-value')).toHaveText('30');
+
+        await page.evaluate(() => { window.__position = { lat: 45.814, lon: 15.327 }; });
+        await page.clock.setFixedTime(T0 + 61_000);
+        await focusRefresh(page);
+        await expect.poll(() => requests.filter(r => r.upstream === 'dhmz').length).toBe(2);
+        await expect.poll(() => count(lines, 'Data unchanged, skipping render'))
+            .toBeGreaterThan(0);
+
+        await expect(page.locator('#distance-value')).toHaveText('50');
+        await expect(page.locator('#distance-warning')).toBeVisible();
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+        expect(count(lines, 'Displaying:')).toBe(1);
+    });
+
+// =============================================================================
 // Time label on a device outside Croatia
 // =============================================================================
 

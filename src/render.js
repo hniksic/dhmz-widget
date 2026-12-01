@@ -23,13 +23,10 @@ import { generateWeatherDescription } from './nlg.js';
 let renderGeneration = 0;
 
 /**
- * Name of the station whose weather is on screen, for avoiding redundant renders.
- * Null while an error or status message covers the weather, so that the next render
- * is never skipped as redundant.
+ * Key data fields from last render, for detecting unchanged data. Null while an error or
+ * status message covers the weather, so that the next render is never skipped as
+ * redundant.
  */
-let currentlyDisplayedStation = null;
-
-/** Key data fields from last render, for detecting unchanged data. Null as above. */
 let lastRenderedData = null;
 
 /**
@@ -42,11 +39,6 @@ let conditionShownFor = null;
 /** #condition before any text is shown: a non-breaking space, as in index.html */
 const CONDITION_PLACEHOLDER = '\u00a0';
 
-/** Returns the name of the currently displayed station */
-export function getCurrentlyDisplayedStation() {
-    return currentlyDisplayedStation;
-}
-
 /**
  * Forgets the last rendered station. Called when an error or status message replaces
  * or covers the weather, so the next render of any station is not skipped as unchanged.
@@ -54,7 +46,6 @@ export function getCurrentlyDisplayedStation() {
  * write to the weather display behind the message.
  */
 function forgetRenderedStation() {
-    currentlyDisplayedStation = null;
     lastRenderedData = null;
     renderGeneration++;
 }
@@ -146,6 +137,22 @@ function renderMeasurementTime(measurementTime) {
     timeEl.hidden = !formattedTime;
 }
 
+/**
+ * Displays the distance warning if the station is far away. Called on every render, and
+ * also when a render is skipped because the data is unchanged, since the distance
+ * depends on the user's position as well as on the data.
+ * @param {number|null} distance - Distance to station in km (only for "nearest" mode)
+ */
+function renderDistanceWarning(distance) {
+    const distanceWarning = document.getElementById('distance-warning');
+    if (distance !== null && distance > DISTANCE_WARNING_THRESHOLD) {
+        setText('distance-value', Math.round(distance));
+        distanceWarning.hidden = false;
+    } else {
+        distanceWarning.hidden = true;
+    }
+}
+
 // =============================================================================
 // RENDERING FUNCTIONS
 // =============================================================================
@@ -166,8 +173,7 @@ async function render(station, distance) {
     // `thisRender === renderGeneration`, so that a superseded render writes nothing.
     const thisRender = ++renderGeneration;
 
-    // Track currently displayed station and data to avoid redundant renders
-    currentlyDisplayedStation = station.name;
+    // Track the displayed station's data to avoid redundant renders
     lastRenderedData = {
         name: station.name,
         temperature: station.temperature,
@@ -201,14 +207,7 @@ async function render(station, distance) {
         subtitleEl.hidden = true;
     }
 
-    // Show distance warning if station is far away
-    const distanceWarning = document.getElementById('distance-warning');
-    if (distance !== null && distance > DISTANCE_WARNING_THRESHOLD) {
-        setText('distance-value', Math.round(distance));
-        distanceWarning.hidden = false;
-    } else {
-        distanceWarning.hidden = true;
-    }
+    renderDistanceWarning(distance);
 
     // DHMZ supplies the condition text with the data. For pljusak.com it is generated at
     // the end of the render; until then, a re-render of the same station keeps its
@@ -394,10 +393,12 @@ export async function renderSelectedStation(forceRender = false) {
     }
 
     // Skip render if data is unchanged (unless explicitly forced by user action), but
-    // bring the time label up to date, since the data may have aged into staleness
+    // bring the time label up to date, since the data may have aged into staleness, and
+    // the distance warning, since the user may have moved
     if (!forceRender && isDataUnchanged(result.station)) {
         log('Data unchanged, skipping render');
         renderMeasurementTime(result.station.measurementTime);
+        renderDistanceWarning(result.distance);
         return;
     }
 
