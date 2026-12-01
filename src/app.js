@@ -244,8 +244,17 @@ document.getElementById('toast-dismiss').addEventListener('click', hideToast);
  *
  * OverlayHistory in ui.js documents how an overlay opened while a pop is
  * still pending gets its history entry.
+ *
+ * Source in the URL:
+ * - A source switch updates the `source` URL parameter of the current entry
+ *   only, which is an overlay's entry if one is open (or one whose pop is
+ *   still pending)
+ * - So every popstate first brings the URL of the entry it lands on up to
+ *   date (SourceSwitcher.updateUrlOnPopstate()), before the deferred entries,
+ *   which copy that URL, are pushed
  */
 window.addEventListener('popstate', () => {
+    SourceSwitcher.updateUrlOnPopstate();
     if (OverlayHistory.consumePopstate()) return;
     if (StationMap.isOpen()) {
         StationMap.closeModal(false);

@@ -1,7 +1,7 @@
 /**
  * UI state checks: error and status screens, the location dropdown, storage failures,
- * and saved coordinates. Tests marked "control" run the same scenario without the
- * fault, to show that the scenario itself is sound.
+ * the default source, and saved coordinates. Tests marked "control" run the same
+ * scenario without the fault, to show that the scenario itself is sound.
  */
 
 import { test, expect } from '@playwright/test';
@@ -595,6 +595,50 @@ test.describe('the grayed-out "unavailable" entry cannot be selected', () => {
             await expect(page.locator('#location-dropdown')).toBeVisible();
         });
 });
+
+// =============================================================================
+// The default source
+// =============================================================================
+
+test('the URL names the source only when it is not the default (pljusak)',
+    async ({ page }) => {
+        await mockNetwork(page);
+        await stubGeolocation(page, { lat: 45.81, lon: 15.97 });
+        const sourceParam = () => new URL(page.url()).searchParams.get('source');
+
+        // No URL parameter and nothing saved: pljusak.
+        await page.goto(APP_URL);
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        await expect(page.locator('#subtitle-value')).toHaveText('Trešnjevka');
+        expect(sourceParam()).toBeNull();
+
+        // DHMZ is not the default, so the URL says so.
+        await page.locator('#source-trigger').click();
+        await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+        expect(sourceParam()).toBe('dhmz');
+        await page.reload();
+        await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+
+        // Back on pljusak, the parameter is dropped and a reload stays on pljusak.
+        await page.locator('#source-trigger').click();
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        await expect(page.locator('#subtitle-value')).toHaveText('Trešnjevka');
+        expect(sourceParam()).toBeNull();
+        await page.reload();
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        await expect(page.locator('#subtitle-value')).toHaveText('Trešnjevka');
+    });
+
+test('a URL naming DHMZ overrides the default on a fresh device',
+    async ({ page }) => {
+        await mockNetwork(page);
+        await stubGeolocation(page, { lat: 45.81, lon: 15.97 });
+        await page.goto(`${APP_URL}?source=dhmz`);
+        await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+    });
 
 // =============================================================================
 // Saved coords while a substitute station is shown

@@ -5,8 +5,8 @@
  */
 
 import {
-    DATA_SOURCES, DATA_SOURCE, setDataSource, saveSource, NEAREST_LOCATION,
-    TYPEAHEAD_TIMEOUT_MS, cachedStations, setCachedStations,
+    DATA_SOURCES, DATA_SOURCE, DEFAULT_SOURCE, setDataSource, saveSource,
+    NEAREST_LOCATION, TYPEAHEAD_TIMEOUT_MS, cachedStations, setCachedStations,
     getSelectedLocation, setSelectedLocation
 } from './config.js';
 import { Geolocation, findNearestStation } from './geo.js';
@@ -493,6 +493,8 @@ export const SourceSwitcher = {
     // --- State ---
     /** Source the user is switching to whose data is still loading, or null */
     pendingSource: null,
+    /** Whether a switch has been committed, so the URL names the current source */
+    switched: false,
 
     /** Update button labels to show the pending source, else the current one */
     updateLabel() {
@@ -513,15 +515,36 @@ export const SourceSwitcher = {
         if (this.onPendingChange) this.onPendingChange();
     },
 
-    /** Update URL to reflect current source (without page reload) */
+    /**
+     * Update URL to reflect current source (without page reload). The `source` parameter
+     * is omitted for the default source, so the URL without it means the same thing on a
+     * device with no saved preference.
+     *
+     * Only the current history entry is changed, keeping its state. While the dropdown
+     * or the map is open, that is the overlay's entry, and the entry below it keeps its
+     * old URL; see updateUrlOnPopstate().
+     */
     updateUrl() {
         const url = new URL(window.location.href);
-        if (DATA_SOURCE === 'dhmz') {
+        if (DATA_SOURCE === DEFAULT_SOURCE) {
             url.searchParams.delete('source');
         } else {
             url.searchParams.set('source', DATA_SOURCE);
         }
-        history.replaceState(null, '', url);
+        if (url.href === window.location.href) return;
+        history.replaceState(history.state, '', url);
+    },
+
+    /**
+     * Called by the popstate handler for every popstate, before anything else. Once a
+     * switch has been committed, brings the URL of the entry just landed on up to date,
+     * since a switch made while an overlay was open (or while the back that closes it
+     * was still pending) updated only the overlay's entry. Without this, closing the
+     * overlay would bring back the old `source` parameter, which on the next start
+     * overrides the saved choice. Before any switch, the URL is left as it was opened.
+     */
+    updateUrlOnPopstate() {
+        if (this.switched) this.updateUrl();
     },
 
     /**
@@ -569,6 +592,7 @@ export const SourceSwitcher = {
         setCachedStations(stations);
         saveSource(source);
         this.setPending(null);
+        this.switched = true;
         this.updateUrl();
         hideToast();
 

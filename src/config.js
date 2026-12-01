@@ -72,18 +72,23 @@ function storageSet(key, value) {
 const SOURCE_KEY = 'weather-source';
 
 /**
- * Get saved source from localStorage, with URL override for backwards compatibility.
+ * Source used when neither the URL nor localStorage names one. The URL omits the
+ * `source` parameter for this source (see SourceSwitcher.updateUrl()).
+ */
+export const DEFAULT_SOURCE = 'pljusak';
+
+/**
+ * Get the source to start with: the `source` URL parameter if present, else the saved
+ * preference, else DEFAULT_SOURCE.
  * @returns {'dhmz' | 'pljusak'}
  */
 function getSavedSource() {
-    // URL parameter overrides localStorage (for backwards compatibility)
     const urlSource = new URLSearchParams(window.location.search).get('source');
     if (urlSource === 'pljusak' || urlSource === 'dhmz') {
         return urlSource;
     }
-    // Otherwise use localStorage, defaulting to 'pljusak'
     const saved = storageGet(SOURCE_KEY);
-    return saved === 'dhmz' ? 'dhmz' : 'pljusak';
+    return saved === 'pljusak' || saved === 'dhmz' ? saved : DEFAULT_SOURCE;
 }
 
 /**
