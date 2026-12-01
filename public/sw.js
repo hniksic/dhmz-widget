@@ -6,8 +6,12 @@
  * - Caches static assets for offline use and faster loads
  *
  * Caching strategy:
- * - HTML/CSS/JS/icons: Network-first, fall back to cache if offline
- * - Weather API: Never cached (always need fresh data)
+ * - HTML/CSS/JS/icons/manifest from the app's own origin: network-first, fall back to
+ *   cache if offline. Only successful responses are stored, so an error page never
+ *   replaces the offline copy.
+ * - Everything else, including all cross-origin requests (weather data, CORS proxies,
+ *   Open-Meteo, Nominatim, yr.no): not handled here, so the browser fetches it from the
+ *   network as usual and it is never cached.
  */
 
 const CACHE_NAME = 'app-cache';
@@ -20,13 +24,11 @@ self.addEventListener('activate', () => self.clients.claim());
  * Fetch event: intercept requests and apply caching strategy.
  */
 self.addEventListener('fetch', event => {
-  const url = event.request.url;
+  const request = event.request;
+  const url = request.url;
 
-  // Weather API and proxies: always fetch from network, never cache
-  if (url.includes('codetabs') || url.includes('corsproxy') || url.includes('allorigins') ||
-      url.includes('vrijeme.hr') || url.includes('pljusak.com') ||
-      url.includes('open-meteo.com')) {
-    event.respondWith(fetch(event.request));
+  // Only the app's own static assets are cached
+  if (request.method !== 'GET' || new URL(url).origin !== self.location.origin) {
     return;
   }
 
@@ -35,17 +37,17 @@ self.addEventListener('fetch', event => {
       url.endsWith('.svg') || url.endsWith('.png') || url.endsWith('.json') ||
       url.endsWith('/')) {
     event.respondWith(
-      fetch(event.request)
+      fetch(request)
         .then(response => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+          if (response.ok) {
+            const clone = response.clone();
+            event.waitUntil(
+              caches.open(CACHE_NAME).then(cache => cache.put(request, clone))
+            );
+          }
           return response;
         })
-        .catch(() => caches.match(event.request))
+        .catch(() => caches.match(request))
     );
-    return;
   }
-
-  // Everything else: network only
-  event.respondWith(fetch(event.request));
 });
