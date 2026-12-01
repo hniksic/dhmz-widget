@@ -7,7 +7,7 @@
 import { test, expect } from '@playwright/test';
 import {
     APP_URL, mockNetwork, seedStorage, stubGeolocation, collectConsole, dhmzXml,
-    DHMZ_STATIONS,
+    pljusakHtml, DHMZ_STATIONS,
 } from './helpers.js';
 
 // =============================================================================
@@ -77,22 +77,25 @@ const FIXED_TIME = new Date();
 // =============================================================================
 
 test.describe('error screen is cleared by the next successful render', () => {
-    test('toggling back to DHMZ after a failed pljusak fetch shows weather',
+    // A failed switch keeps the old data on screen, so the error screen is reached
+    // by switching to a source that answers with no stations at all.
+    test('toggling back to DHMZ after an empty pljusak answer shows weather',
         async ({ page }) => {
             const console_ = collectConsole(page);
             const requests = await mockNetwork(page, {
                 dhmz: () => dhmzXml({ time: FIXED_TIME }),
-                pljusak: 'abort',
+                pljusak: () => pljusakHtml({ stations: [] }),
             });
             await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
             await stubGeolocation(page, 'denied');
             await page.goto(APP_URL);
             await expect(page.locator('#temperature')).toHaveText('5.2');
 
-            // Toggle to pljusak; every proxy fails, so the full error screen is shown.
+            // Toggle to pljusak; it has no stations, so the full error screen is shown.
             await page.locator('#source-trigger').click();
             await expect(page.locator('#error')).toBeVisible();
-            await expect(page.locator('#error-message')).toContainText('All proxies failed');
+            await expect(page.locator('#error-message'))
+                .toHaveText('Nema podataka o stanicama');
             await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
 
             // Toggle back to DHMZ, which answers with the same data as before.
@@ -119,7 +122,7 @@ test.describe('error screen is cleared by the next successful render', () => {
                 dhmz: ({ n }) => dhmzXml({
                     stations: n === 1 ? DHMZ_STATIONS : changed, time: FIXED_TIME,
                 }),
-                pljusak: 'abort',
+                pljusak: () => pljusakHtml({ stations: [] }),
             });
             await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
             await stubGeolocation(page, 'denied');

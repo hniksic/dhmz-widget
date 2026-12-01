@@ -5,11 +5,12 @@
  */
 
 import {
-    getSourceConfig, DATA_SOURCE, setDataSource, saveSource, NEAREST_LOCATION,
+    DATA_SOURCES, DATA_SOURCE, setDataSource, saveSource, NEAREST_LOCATION,
     TYPEAHEAD_TIMEOUT_MS, cachedStations, setCachedStations,
     getSelectedLocation, setSelectedLocation
 } from './config.js';
 import { Geolocation, findNearestStation } from './geo.js';
+import { log, warn } from './log.js';
 
 // =============================================================================
 // DOM HELPERS
@@ -380,22 +381,59 @@ export const LocationPicker = {
 /**
  * SourceSwitcher - Handles toggling between data sources (DHMZ/pljusak).
  *
+ * A switch is committed only once the new source's data has loaded:
+ * 1. Toggling records the other source as `pendingSource` and shows its label on the
+ *    buttons, while the current source's data stays on screen (dimmed while loading).
+ * 2. When the load succeeds, the new source becomes current: its data replaces the old,
+ *    the choice is saved and reflected in the URL, the selection is mapped to the new
+ *    source (see below), and the station is rendered.
+ * 3. When the load fails, nothing changes: the label returns to the current source and a
+ *    toast tells the user. Nothing about the failed source is saved.
+ * 4. Toggling again while a switch is loading cancels it: the label returns to the
+ *    current source and the result of that load is ignored when it arrives. Toggling once
+ *    more starts the switch again, sharing the load if it is still running.
+ *
+ * Refreshes of the current source may run during a switch. A refresh that completes
+ * first updates the old data as usual; one that completes after the switch is discarded
+ * (see fetchWeatherData() in app.js).
+ *
  * When switching sources, finds the nearest station in the new source:
  * - If "Najbliža" was selected: uses user's GPS to find nearest
  * - Otherwise: uses old station's coordinates to find nearest in new source
  */
 export const SourceSwitcher = {
     // --- Callbacks (set by app.js) ---
-    onToggle: null,
+    /**
+     * Loads and parses a source's data without changing any state:
+     * (source) => Promise<Object<string, StationData>>
+     */
+    onLoad: null,
+    /** Called whenever `pendingSource` changes */
+    onPendingChange: null,
+    /** Renders the selected station from cachedStations */
     onRender: null,
 
-    /** Update button labels to show current source (widget and map) */
+    // --- State ---
+    /** Source the user is switching to whose data is still loading, or null */
+    pendingSource: null,
+
+    /** Update button labels to show the pending source, else the current one */
     updateLabel() {
-        const label = getSourceConfig().label;
+        const label = DATA_SOURCES[this.pendingSource ?? DATA_SOURCE].label;
         const btn = document.getElementById('source-trigger');
         if (btn) btn.textContent = label;
         const mapBtn = document.getElementById('map-source');
         if (mapBtn) mapBtn.textContent = label;
+    },
+
+    /**
+     * Set the pending source and update the labels.
+     * @param {'dhmz' | 'pljusak' | null} source
+     */
+    setPending(source) {
+        this.pendingSource = source;
+        this.updateLabel();
+        if (this.onPendingChange) this.onPendingChange();
     },
 
     /** Update URL to reflect current source (without page reload) */
@@ -409,53 +447,75 @@ export const SourceSwitcher = {
         history.replaceState(null, '', url);
     },
 
-    /** Toggle to the other source and reload data */
+    /**
+     * Toggle to the other source, or cancel a switch that is still loading. Resolves
+     * once the switch is committed, has failed, or has been superseded.
+     */
     async toggle() {
+        const shown = this.pendingSource ?? DATA_SOURCE;
+        const target = shown === 'dhmz' ? 'pljusak' : 'dhmz';
+        if (target === DATA_SOURCE) {
+            // A switch away from the current source is loading; abandon it
+            this.setPending(null);
+            return;
+        }
+
+        this.setPending(target);
+        let stations;
+        try {
+            stations = await this.onLoad(target);
+        } catch (e) {
+            warn(`Switch to ${target} failed:`, e.message);
+            if (this.pendingSource !== target) return;
+            this.setPending(null);
+            showToast(`Učitavanje izvora ${DATA_SOURCES[target].label} nije uspjelo`);
+            return;
+        }
+        // Canceled meanwhile, or committed by another toggle sharing the same load
+        if (this.pendingSource !== target) return;
+        this.commit(target, stations);
+    },
+
+    /**
+     * Make a loaded source current and show the station that corresponds to the
+     * selection in the old source.
+     * @param {'dhmz' | 'pljusak'} source
+     * @param {Object<string, StationData>} stations - The source's parsed data
+     */
+    commit(source, stations) {
         // Capture old station info before switching
         const oldLocation = getSelectedLocation();
         const oldStation = cachedStations?.[oldLocation] ?? null;
         const wasNearest = oldLocation === NEAREST_LOCATION;
 
-        // Switch source
-        const newSource = DATA_SOURCE === 'dhmz' ? 'pljusak' : 'dhmz';
-        setDataSource(newSource);
-        saveSource(newSource);
-        this.updateLabel();
+        setDataSource(source);
+        setCachedStations(stations);
+        saveSource(source);
+        this.setPending(null);
         this.updateUrl();
-
-        // Clear cached data
-        setCachedStations(null);
-
-        // Fetch new data
-        if (this.onToggle) {
-            await this.onToggle();
-        }
+        hideToast();
 
         // Map to nearest station in new source
-        if (cachedStations) {
-            let newLocation = oldLocation;
-            if (wasNearest) {
-                // "Najbliža" was selected - keep it (nearest logic uses GPS automatically)
-                newLocation = NEAREST_LOCATION;
-            } else if (oldStation && isFinite(oldStation.lat) && isFinite(oldStation.lon)) {
-                // Find station nearest to old station's coordinates
-                const nearest = findNearestStation(cachedStations, oldStation.lat, oldStation.lon);
-                if (nearest) newLocation = nearest.name;
-            }
-            if (newLocation !== oldLocation) {
-                setSelectedLocation(newLocation);
-            }
+        let newLocation = oldLocation;
+        if (wasNearest) {
+            // "Najbliža" was selected - keep it (nearest logic uses GPS automatically)
+            newLocation = NEAREST_LOCATION;
+        } else if (oldStation && isFinite(oldStation.lat) && isFinite(oldStation.lon)) {
+            // Find station nearest to old station's coordinates
+            const nearest = findNearestStation(cachedStations, oldStation.lat, oldStation.lon);
+            if (nearest) newLocation = nearest.name;
+        }
+        if (newLocation !== oldLocation) {
+            setSelectedLocation(newLocation);
+        }
 
-            // Repopulate so the dropdown reflects the new selection without
-            // carrying the previous source's station name as a ghost entry.
-            // (fetchWeatherData populated with the old selection because the
-            // location is updated only after the fetch resolves.)
-            const stationNames = Object.keys(cachedStations).sort(new Intl.Collator('hr').compare);
-            LocationPicker.populate(stationNames);
+        const stationNames = Object.keys(cachedStations).sort(new Intl.Collator('hr').compare);
+        log(`Switched to ${source}, ${stationNames.length} stations`);
+        LocationPicker.populate(stationNames);
+        Geolocation.request();
 
-            if (this.onRender) {
-                this.onRender();
-            }
+        if (this.onRender) {
+            this.onRender();
         }
     },
 

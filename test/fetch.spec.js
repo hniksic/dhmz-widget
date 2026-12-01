@@ -7,7 +7,7 @@
 
 import { test, expect } from '@playwright/test';
 import {
-    APP_URL, mockNetwork, seedStorage, stubGeolocation, collectConsole, dhmzXml,
+    APP_URL, mockNetwork, seedStorage, stubGeolocation, collectConsole, dhmzXml, pljusakHtml,
 } from './helpers.js';
 
 // =============================================================================
@@ -37,6 +37,11 @@ async function tapRefresh(page, lines) {
     await page.locator('#condition-container').click();
     await expect.poll(() => fetchStarts(lines)).toBe(before + 1);
     await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+}
+
+/** The source preference saved in localStorage. */
+function savedSource(page) {
+    return page.evaluate(() => localStorage.getItem('weather-source'));
 }
 
 /** Waits until the yr.no lookup for the rendered station has finished. */
@@ -358,4 +363,94 @@ test('a failed source toggle keeps the old data and shows a toast', async ({ pag
     await expect.soft(page.locator('#weather')).toBeVisible({ timeout: 1000 });
     await expect.soft(page.locator('#temperature')).toHaveText('5.2', { timeout: 1000 });
     await expect.soft(page.locator('#toast')).toBeVisible({ timeout: 1000 });
+
+    // Nothing about the failed source is kept: the label, the saved choice and the URL
+    // all stay on DHMZ.
+    await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+    await expect(page.locator('#map-source')).toHaveText('DHMZ');
+    expect(await savedSource(page)).toBe('dhmz');
+    expect(new URL(page.url()).searchParams.get('source')).not.toBe('pljusak');
+
+    // The data on screen is still DHMZ's: a refresh fetches DHMZ and works as usual.
+    await tapRefresh(page, lines);
+    await expect(page.locator('#temperature')).toHaveText('5.2');
+    await expect(page.locator('#error')).toBeHidden();
 });
+
+test('the label switches while loading and toggling again cancels the switch',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const pljusakFetches = () =>
+            lines.filter(l => l.includes('Fetching from pljusak')).length;
+        // pljusak requests (including the hedged ones) are held until the test releases
+        // them.
+        let release;
+        const released = new Promise(r => { release = r; });
+        let answered = false;
+        await mockNetwork(page, {
+            pljusak: async () => {
+                await released;
+                answered = true;
+                return pljusakHtml();
+            },
+        });
+        await loadDhmz(page);
+
+        // First toggle: the label shows the target, the old data stays up, dimmed.
+        await page.locator('#source-trigger').click();
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        await expect(page.locator('#widget')).toHaveClass(/refreshing/);
+        await expect(page.locator('#temperature')).toHaveText('5.2');
+        await expect(page.locator('#weather')).toBeVisible();
+
+        // Second toggle before pljusak answers: back on DHMZ, no longer dimmed.
+        await page.locator('#source-trigger').click();
+        await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+
+        // The abandoned load finishes; nothing changes.
+        release();
+        await expect.poll(() => answered).toBe(true);
+        await page.waitForTimeout(300);
+        await expect(page.locator('#source-trigger')).toHaveText('DHMZ');
+        await expect(page.locator('#temperature')).toHaveText('5.2');
+        expect(await savedSource(page)).toBe('dhmz');
+        expect(pljusakFetches()).toBe(1);
+
+        // A third toggle switches for real.
+        await page.locator('#source-trigger').click();
+        await expect.poll(pljusakFetches).toBe(2);
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+        await expect(page.locator('#temperature')).toHaveText('5.6');
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+        expect(await savedSource(page)).toBe('pljusak');
+    });
+
+test('a refresh of the old source that ends after the switch is discarded',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        let release;
+        const released = new Promise(r => { release = r; });
+        await mockNetwork(page, {
+            // Every DHMZ request after the first load, hedged ones included, is held.
+            dhmz: async ({ n }) => {
+                if (n >= 2) await released;
+                return dhmzXml();
+            },
+        });
+        await loadDhmz(page);
+
+        // A refresh of DHMZ is stuck; meanwhile the switch to pljusak completes.
+        await page.locator('#condition-container').click();
+        await expect.poll(() => fetchStarts(lines)).toBe(2);
+        await page.locator('#source-trigger').click();
+        await expect(page.locator('#temperature')).toHaveText('5.6');
+        await expect(page.locator('#source-trigger')).toHaveText('pljusak');
+
+        // The DHMZ refresh then finishes and must not overwrite the pljusak data.
+        release();
+        await expect.poll(() => lines.some(l => l.includes('Source changed during')))
+            .toBe(true);
+        await expect(page.locator('#temperature')).toHaveText('5.6');
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+    });

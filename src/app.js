@@ -6,7 +6,7 @@
 
 import {
     DATA_SOURCE, DATA_SOURCES, fetchViaProxy, cachedStations, setCachedStations,
-    fetchingSource, setFetchingSource, setLastRefresh, lastRefresh, REFRESH_INTERVAL
+    setLastRefresh, lastRefresh, REFRESH_INTERVAL
 } from './config.js';
 import { log, warn, error } from './log.js';
 import './parsers.js';  // Side-effect: registers parsers
@@ -20,60 +20,72 @@ import { StationMap } from './map.js';
 // =============================================================================
 
 /**
- * Fetches weather data from the configured source via CORS proxy and updates the display.
+ * Loads in flight, by source name -> promise of the parsed stations. A source has at
+ * most one load at a time: a refresh of the current source and a switch to the other
+ * source may run in parallel, and a switch to a source whose load is already running
+ * shares that load.
+ * @type {Map<string, Promise<Object<string, StationData>>>}
+ */
+const loads = new Map();
+
+/**
+ * Dims the widget while a load whose result will be shown is in flight: a refresh of the
+ * current source, or the load of the source the user is switching to. A load the user
+ * has abandoned by switching back does not count.
+ */
+function updateRefreshing() {
+    const pending = SourceSwitcher.pendingSource;
+    const busy = loads.has(DATA_SOURCE) || (pending !== null && loads.has(pending));
+    document.getElementById('widget').classList.toggle('refreshing', busy);
+}
+
+/**
+ * Fetches and parses the data of a source via CORS proxy, without touching the display
+ * or the shared state. Concurrent calls for the same source share one fetch.
+ * @param {'dhmz' | 'pljusak'} source
+ * @returns {Promise<Object<string, StationData>>}
+ */
+function loadStations(source) {
+    let load = loads.get(source);
+    if (load) return load;
+
+    const config = DATA_SOURCES[source];
+    setLastRefresh(Date.now());
+    log(`Fetching from ${source}...`);
+    const cacheBuster = `?_=${Date.now()}`;
+    load = fetchViaProxy(config.url + cacheBuster, { validate: config.parser.validate })
+        .then(text => config.parser.parse(text))
+        .finally(() => {
+            loads.delete(source);
+            updateRefreshing();
+        });
+    loads.set(source, load);
+    updateRefreshing();
+    return load;
+}
+
+/**
+ * Refreshes the data of the current source and updates the display.
+ *
+ * If a load of the current source is already running, does nothing. If the source
+ * changes while the load is running (a switch completes first), the result is
+ * discarded. On failure, the data on screen stays and a toast is shown; only when no
+ * data has been loaded yet is the error screen shown instead.
+ *
+ * Switching sources does not go through here; see SourceSwitcher.toggle().
  * @param {Object} [options={}]
- * @param {boolean} [options.skipRender=false] - If true, skip rendering after fetch.
- *        Used by SourceSwitcher.toggle() which handles rendering itself after
- *        mapping the station to the new source.
  * @param {boolean} [options.forceRender=false] - If true, render even if data unchanged.
  *        Used for user-initiated refreshes to regenerate condition descriptions.
  */
-async function fetchWeatherData({ skipRender = false, forceRender = false } = {}) {
-    // Dedupe: if a fetch for the current source is already running, skip.
-    // A fetch for a *different* source (i.e. one started before a toggle)
-    // is allowed to coexist - it will discard its own result on completion.
-    if (fetchingSource === DATA_SOURCE) {
+async function fetchWeatherData({ forceRender = false } = {}) {
+    if (loads.has(DATA_SOURCE)) {
         return;
     }
     const source = DATA_SOURCE;
-    const config = DATA_SOURCES[source];
-    setFetchingSource(source);
-    setLastRefresh(Date.now());
 
-    const cacheBuster = `?_=${Date.now()}`;
-    const widget = document.getElementById('widget');
-
-    widget.classList.add('refreshing');
-    log(`Fetching from ${source}...`);
-
+    let stations;
     try {
-        const responseText = await fetchViaProxy(
-            config.url + cacheBuster, { validate: config.parser.validate }
-        );
-
-        // If the user switched sources while we were fetching, drop the
-        // stale response - the parser would mismatch and the new source's
-        // fetch will commit instead.
-        if (source !== DATA_SOURCE) {
-            log(`Source changed during fetch (${source} -> ${DATA_SOURCE}), discarding`);
-            return;
-        }
-
-        setCachedStations(config.parser.parse(responseText));
-
-        const collator = new Intl.Collator('hr');
-        const stationNames = Object.keys(cachedStations).sort(collator.compare);
-        log(`Loaded ${stationNames.length} stations from ${source}`);
-
-        // Clear any previous error toast on successful fetch
-        hideToast();
-
-        LocationPicker.populate(stationNames);
-        Geolocation.request();
-        if (!skipRender) {
-            renderSelectedStation(forceRender);
-        }
-
+        stations = await loadStations(source);
     } catch (e) {
         warn('Fetch error:', e.message);
         // Don't show errors for results that would have been discarded anyway
@@ -84,14 +96,28 @@ async function fetchWeatherData({ skipRender = false, forceRender = false } = {}
         } else {
             renderError('Greška: ' + e.message);
         }
-    } finally {
-        // Only clear the guard if it's still ours - a parallel toggle fetch
-        // for a different source may have taken ownership.
-        if (fetchingSource === source) {
-            setFetchingSource(null);
-        }
-        widget.classList.remove('refreshing');
+        return;
     }
+
+    // If the user switched sources while we were fetching, drop the stale response; it
+    // belongs to a source that is no longer displayed.
+    if (source !== DATA_SOURCE) {
+        log(`Source changed during fetch (${source} -> ${DATA_SOURCE}), discarding`);
+        return;
+    }
+
+    setCachedStations(stations);
+
+    const collator = new Intl.Collator('hr');
+    const stationNames = Object.keys(cachedStations).sort(collator.compare);
+    log(`Loaded ${stationNames.length} stations from ${source}`);
+
+    // Clear any previous error toast on successful fetch
+    hideToast();
+
+    LocationPicker.populate(stationNames);
+    Geolocation.request();
+    renderSelectedStation(forceRender);
 }
 
 // =============================================================================
@@ -107,8 +133,8 @@ LocationPicker.onSelect = renderSelectedStation;
 LocationPicker.getStationMap = () => StationMap;
 
 // Wire SourceSwitcher callbacks
-// Pass skipRender=true because toggle() handles rendering after mapping the station
-SourceSwitcher.onToggle = () => fetchWeatherData({ skipRender: true });
+SourceSwitcher.onLoad = loadStations;
+SourceSwitcher.onPendingChange = updateRefreshing;
 SourceSwitcher.onRender = renderSelectedStation;
 
 // =============================================================================
@@ -127,7 +153,7 @@ fetchWeatherData();
 setInterval(fetchWeatherData, REFRESH_INTERVAL);
 
 // Auto-refresh when returning to the app (mobile PWA)
-// Multiple events for reliability; throttled via lastRefresh set by fetchWeatherData
+// Multiple events for reliability; throttled via lastRefresh, set whenever a load starts
 function refreshIfStale() {
     if (Date.now() - lastRefresh > 60000) {
         fetchWeatherData();

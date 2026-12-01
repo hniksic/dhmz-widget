@@ -36,7 +36,10 @@ export function saveSource(source) {
     localStorage.setItem(SOURCE_KEY, source);
 }
 
-/** Current data source (mutable - can be changed via UI) */
+/**
+ * Current data source: the one whose data is in cachedStations. A switch via the UI
+ * changes it only once the other source's data has loaded (see SourceSwitcher.toggle()).
+ */
 export let DATA_SOURCE = getSavedSource();
 
 /**
@@ -297,22 +300,6 @@ export let cachedStations = null;
  */
 export function setCachedStations(stations) {
     cachedStations = stations;
-}
-
-/**
- * Identifier of the data source whose fetch is currently in progress, or
- * null if no fetch is active. Used to dedupe concurrent fetches for the same
- * source while still letting a source-switch fetch run in parallel with
- * (and supersede) an in-flight fetch for the previous source.
- */
-export let fetchingSource = null;
-
-/**
- * Set the source being fetched, or null when the fetch finishes.
- * @param {string|null} source
- */
-export function setFetchingSource(source) {
-    fetchingSource = source;
 }
 
 /** Timestamp of last fetch start (for throttling auto-refresh) */

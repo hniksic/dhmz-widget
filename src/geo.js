@@ -142,8 +142,8 @@ export const Geolocation = {
 
                 // Update dropdown and re-render if "Najbliža" is selected
                 if (self.onUpdate) self.onUpdate();
-                // cachedStations may be null here if a source toggle cleared it
-                // while this geolocation request was in flight.
+                // cachedStations is null while no data has been loaded yet, e.g. when the
+                // first fetch failed and the user picked "Najbliža" on the error screen.
                 if (getSelectedLocation() === NEAREST_LOCATION && self.onRender && cachedStations) {
                     // Only re-render if the nearest station is different from what's
                     // displayed. While an error or status message is shown, no station
