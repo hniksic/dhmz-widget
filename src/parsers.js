@@ -48,6 +48,58 @@ function parseNumberOrNull(value) {
     return isNaN(num) ? null : num;
 }
 
+/** Formats instants as Europe/Zagreb wall-clock fields. */
+const ZAGREB_FORMAT = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Zagreb', hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric',
+});
+
+/**
+ * Returns the Europe/Zagreb wall-clock fields of an instant, regardless of the device's
+ * timezone. Both data sources report times in Zagreb wall-clock time.
+ * @param {Date|number} date
+ * @returns {{year: number, month: number, day: number, hour: number, minute: number,
+ *            second: number}} month is 1-based
+ */
+function zagrebWallClock(date) {
+    const parts = Object.fromEntries(
+        ZAGREB_FORMAT.formatToParts(date).map(p => [p.type, p.value])
+    );
+    return {
+        year: parseInt(parts.year, 10),
+        month: parseInt(parts.month, 10),
+        day: parseInt(parts.day, 10),
+        // Some engines emit "24" at midnight; normalize to 0.
+        hour: parseInt(parts.hour, 10) % 24,
+        minute: parseInt(parts.minute, 10),
+        second: parseInt(parts.second, 10),
+    };
+}
+
+/**
+ * Converts a Europe/Zagreb wall-clock time to the instant it denotes. For a wall-clock
+ * time that a DST change skips or repeats, returns one of the adjacent instants.
+ * @param {number} year
+ * @param {number} month - 1-based
+ * @param {number} day
+ * @param {number} hour
+ * @param {number} [minute=0]
+ * @returns {Date}
+ */
+function zagrebWallClockToDate(year, month, day, hour, minute = 0) {
+    const asUtc = Date.UTC(year, month - 1, day, hour, minute);
+    // Zagreb's offset from UTC at instant t, in milliseconds
+    const offsetAt = t => {
+        const z = zagrebWallClock(t);
+        return Date.UTC(z.year, z.month - 1, z.day, z.hour, z.minute, z.second) - t;
+    };
+    // The offset at asUtc can differ from the one at the result near a DST change, so
+    // take the offset again at the first guess.
+    const guess = asUtc - offsetAt(asUtc);
+    return new Date(asUtc - offsetAt(guess));
+}
+
 // =============================================================================
 // DHMZ PARSER (vrijeme.hr XML format)
 // =============================================================================
@@ -118,9 +170,10 @@ export const DhmzParser = {
     },
 
     /**
-     * Extracts measurement timestamp from DHMZ XML.
+     * Extracts measurement timestamp from DHMZ XML. Datum and Termin are Europe/Zagreb
+     * wall-clock time.
      * @param {Document} xmlDoc
-     * @returns {Date|null}
+     * @returns {Date|null} null if the date or hour is missing or malformed
      */
     extractMeasurementTime(xmlDoc) {
         const datumTermin = xmlDoc.querySelector('DatumTermin');
@@ -131,11 +184,13 @@ export const DhmzParser = {
 
         if (datum && termin) {
             // Datum format: "DD.MM.YYYY", Termin format: "HH"
-            const match = datum.textContent.trim().match(/(\d{2})\.(\d{2})\.(\d{4})/);
-            if (!match) return null;
-            const [, day, month, year] = match;
-            const hour = parseInt(termin.textContent.trim(), 10);
-            return new Date(year, month - 1, day, hour);
+            const dateMatch = datum.textContent.trim().match(/(\d{2})\.(\d{2})\.(\d{4})/);
+            const hourMatch = termin.textContent.trim().match(/^\d{1,2}$/);
+            if (!dateMatch || !hourMatch) return null;
+            const [day, month, year] = dateMatch.slice(1).map(s => parseInt(s, 10));
+            const hour = parseInt(hourMatch[0], 10);
+            if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23) return null;
+            return zagrebWallClockToDate(year, month, day, hour);
         }
         return null;
     },
@@ -156,22 +211,21 @@ export const DhmzParser = {
             if (!nameEl) return;
 
             const name = nameEl.textContent.trim();
+            if (!name) return;
             const lat = parseFloat(station.querySelector('Lat')?.textContent);
             const lon = parseFloat(station.querySelector('Lon')?.textContent);
             const data = station.querySelector('Podatci');
             if (!data) return;
 
-            const temp = data.querySelector('Temp');
-            const tempValue = temp?.textContent.trim();
-
             // Skip if no valid temperature
-            if (!tempValue || tempValue === '-') return;
+            const temperature = getNumberOrNull(data, 'Temp');
+            if (temperature === null) return;
 
             result[name] = {
                 name,
                 lat,
                 lon,
-                temperature: parseFloat(tempValue),
+                temperature,
                 humidity: getNumberOrNull(data, 'Vlaga'),
                 pressure: getNumberOrNull(data, 'Tlak'),
                 pressureTrend: getNumberOrNull(data, 'TlakTend'),
@@ -186,12 +240,13 @@ export const DhmzParser = {
     },
 
     /**
-     * Formats measurement time for display (hour precision).
+     * Formats measurement time for display (hour precision), as the Zagreb hour that
+     * DHMZ reports regardless of the device's timezone.
      * @param {Date} date
      * @returns {string} e.g., "19h"
      */
     formatTime(date) {
-        return `${date.getHours()}h`;
+        return `${zagrebWallClock(date).hour}h`;
     }
 };
 
@@ -301,7 +356,7 @@ export const PljusakParser = {
      * Parses measurement time from pljusak.com format (HH:MM:SS).
      *
      * The timestamp is Europe/Zagreb wall-clock time. We compare it to the
-     * current Europe/Zagreb wall-clock (read via Intl.DateTimeFormat) so the
+     * current Europe/Zagreb wall-clock (read via zagrebWallClock) so the
      * result is correct regardless of the device's local timezone.
      *
      * @param {string|null} timeStr - Time string like "18:10:00"
@@ -316,17 +371,9 @@ export const PljusakParser = {
         const measMinute = parseInt(match[2], 10);
 
         const now = new Date();
-        const parts = Object.fromEntries(
-            new Intl.DateTimeFormat('en-GB', {
-                timeZone: 'Europe/Zagreb',
-                hour: '2-digit', minute: '2-digit', second: '2-digit',
-                hour12: false,
-            }).formatToParts(now).map(p => [p.type, p.value])
-        );
-        // Some locales emit "24" at midnight; normalize to "0".
-        const nowHour = parseInt(parts.hour === '24' ? '0' : parts.hour, 10);
-        const nowMinute = parseInt(parts.minute, 10);
-        const nowSecond = parseInt(parts.second, 10);
+        const {
+            hour: nowHour, minute: nowMinute, second: nowSecond
+        } = zagrebWallClock(now);
 
         // Compute "minutes ago", wrapping across midnight. The result lies between
         // FUTURE_TOLERANCE_MINUTES in the future and 24 hours minus that tolerance in the

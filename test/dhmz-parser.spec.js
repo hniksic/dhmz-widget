@@ -5,7 +5,7 @@
 
 import { test, expect } from '@playwright/test';
 import {
-    APP_URL, DHMZ_STATIONS, dhmzXml, mockNetwork, seedStorage, stubGeolocation
+    APP_URL, DHMZ_STATIONS, dhmzXml, mockNetwork, seedStorage, stubGeolocation, zagrebParts
 } from './helpers.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -45,5 +45,11 @@ test.describe('device in another timezone', () => {
     test('three-hour-old DHMZ data is marked stale', async ({ page }) => {
         await load(page, dhmzXml({ time: new Date(Date.now() - 3 * HOUR) }));
         await expect(page.locator('#time')).toHaveClass(/stale/);
+    });
+
+    test('the DHMZ time label shows the Zagreb hour', async ({ page }) => {
+        const time = new Date(Date.now() - 3 * HOUR);
+        await load(page, dhmzXml({ time }));
+        await expect(page.locator('#time')).toHaveText(`${Number(zagrebParts(time).hour)}h`);
     });
 });
