@@ -359,6 +359,7 @@ export async function renderSelectedStation(forceRender = false) {
     // Handle station that disappeared from the data (e.g., temporarily offline).
     // Use saved coords to find the nearest available station, but keep the original
     // station name in localStorage so it's automatically restored if it reappears.
+    let isSubstitute = false;
     if (!result) {
         const notFoundStation = selectedLocation;
         const savedCoords = getSelectedLocationCoords();
@@ -367,6 +368,7 @@ export async function renderSelectedStation(forceRender = false) {
             if (nearest) {
                 warn(`Station "${notFoundStation}" not found, showing nearest "${nearest.name}" by saved coords`);
                 result = { station: cachedStations[nearest.name], distance: nearest.distance };
+                isSubstitute = true;
                 // Don't update localStorage - keep original name for restoration
                 LocationPicker.updateSelection(notFoundStation);
             }
@@ -384,8 +386,10 @@ export async function renderSelectedStation(forceRender = false) {
         }
     }
 
-    // Save station coords so we can find nearest if this station disappears
-    if (result.station.lat != null && result.station.lon != null) {
+    // Save station coords so we can find nearest if this station disappears. A substitute
+    // station's coords are not saved: the saved coords keep describing the selected
+    // station, so that repeated fallbacks do not drift away from it.
+    if (!isSubstitute && result.station.lat != null && result.station.lon != null) {
         setSelectedLocationCoords(result.station.lat, result.station.lon);
     }
 

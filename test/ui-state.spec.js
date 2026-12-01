@@ -1,7 +1,7 @@
 /**
- * UI state checks: error and status screens, the location dropdown, and storage
- * failures. Tests marked "control" run the same scenario without the fault, to show
- * that the scenario itself is sound.
+ * UI state checks: error and status screens, the location dropdown, storage failures,
+ * and saved coordinates. Tests marked "control" run the same scenario without the
+ * fault, to show that the scenario itself is sound.
  */
 
 import { test, expect } from '@playwright/test';
@@ -595,3 +595,47 @@ test.describe('the grayed-out "unavailable" entry cannot be selected', () => {
             await expect(page.locator('#location-dropdown')).toBeVisible();
         });
 });
+
+// =============================================================================
+// Saved coords while a substitute station is shown
+// =============================================================================
+
+test('showing a substitute station keeps the saved coords of the selected one',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        const coords = { lat: 45.801, lon: 15.951 };
+        await mockNetwork(page);
+        await seedStorageWithCoords(page, {
+            source: 'dhmz', location: 'Zagreb, Trešnjevka', coords,
+        });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        // The saved pljusak station is not in the DHMZ list, so the nearest station by
+        // saved coords (Zagreb-Grič) stands in for it.
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+        // Refresh, so the fallback runs a second time from whatever coords were saved.
+        await page.locator('#condition-container').click();
+        await expect.poll(() => lines.filter(l => l.includes('Displaying:')).length)
+            .toBe(2);
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+
+        const stored = await page.evaluate(() => ({
+            location: localStorage.getItem('selected-location'),
+            coords: JSON.parse(localStorage.getItem('selected-location-coords')),
+        }));
+        expect(stored).toEqual({ location: 'Zagreb, Trešnjevka', coords });
+    });
+
+test('control: showing the selected station itself saves its coords',
+    async ({ page }) => {
+        await mockNetwork(page);
+        await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Maksimir' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        await expect(page.locator('#subtitle-value')).toHaveText('Maksimir');
+        await expect.poll(() => page.evaluate(() =>
+            JSON.parse(localStorage.getItem('selected-location-coords'))))
+            .toEqual({ lat: 45.822, lon: 16.034 });
+    });
