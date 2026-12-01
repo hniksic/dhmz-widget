@@ -41,7 +41,8 @@ function createSvgElement(tag, attrs = {}) {
  *            single-click selects and closes map,
  *            scroll wheel to zoom, drag to pan when zoomed in
  * - Mobile:  tap highlights station + shows label, second tap selects,
- *            pinch to zoom, drag to pan when zoomed in
+ *            pinch to zoom, drag to pan when zoomed in; an interrupted touch
+ *            sequence (touchcancel) ends any pan or pinch and is never a tap
  */
 export const StationMap = {
     // --- Configuration ---
@@ -914,6 +915,19 @@ export const StationMap = {
                     }
                 }
             }
+        },
+
+        /**
+         * Handle an interrupted touch sequence (e.g. the browser or system took over the
+         * gesture). Drops any pan or pinch in progress so that the next touch sequence
+         * starts from a clean state. Fingers still down after the cancel belong to the
+         * interrupted sequence, so lifting them does not count as a tap.
+         */
+        onCancel(event) {
+            const map = StationMap;
+            map.pinch = null;
+            map.drag = null;
+            map.gestureOccurred = event.touches.length > 0;
         }
     },
 
@@ -986,6 +1000,7 @@ export const StationMap = {
             }
         }, { passive: false });
         svg.addEventListener('touchend', (e) => self.touch.onEnd(e));
+        svg.addEventListener('touchcancel', (e) => self.touch.onCancel(e));
 
         // Modal events
         closeBtn.addEventListener('click', () => self.closeModal());
