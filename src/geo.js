@@ -258,10 +258,7 @@ async function reverseGeocode(lat, lon) {
     const timeoutId = setTimeout(() => controller.abort(), NOMINATIM_TIMEOUT_MS);
     try {
         const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18`;
-        const response = await fetch(url, {
-            headers: { 'User-Agent': 'dhmz-widget/1.0' },
-            signal: controller.signal,
-        });
+        const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}`);
         }

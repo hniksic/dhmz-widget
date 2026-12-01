@@ -624,19 +624,20 @@ test('overlapping renders of one station share a single forecast lookup',
     });
 
 // =============================================================================
-// The custom User-Agent header on the Nominatim request (observation only)
+// The Nominatim request
 // =============================================================================
 
-test('observe the Nominatim request headers and preflight', async ({ page }) => {
-    const pick = h => Object.fromEntries(Object.entries(h).filter(([k]) =>
-        /^(user-agent|x-probe|access-control-request-headers)$/i.test(k)));
-
-    // Playwright's own view of the request (what reaches the route handler).
-    const seen = [];
-    page.on('request', async request => {
-        if (!request.url().includes('nominatim')) return;
-        const headers = pick(await request.allHeaders());
-        seen.push({ method: request.method(), headers });
+test('the Nominatim request sends no custom headers', async ({ page }) => {
+    // The options the app passes to fetch() for Nominatim.
+    await page.addInitScript(() => {
+        window.__nominatimInits = [];
+        const original = window.fetch;
+        window.fetch = (input, init) => {
+            if (String(input).includes('nominatim')) {
+                window.__nominatimInits.push({ headers: init?.headers ?? null });
+            }
+            return original(input, init);
+        };
     });
 
     // Chromium's view via CDP. Playwright answers intercepted CORS preflights itself and
@@ -650,23 +651,19 @@ test('observe the Nominatim request headers and preflight', async ({ page }) => 
             url: e.request.url.replace(/^.*\?/, '?'),
             method: e.request.method,
             initiator: e.initiator.type,
-            headers: pick(e.request.headers),
         });
     });
 
-    await mockNetwork(page, { nominatim: NOMINATIM_FOUND });
+    const requests = await mockNetwork(page, { nominatim: NOMINATIM_FOUND });
     await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
     await stubGeolocation(page, 'denied');
     await page.goto(APP_URL);
     await expect(page.locator('#forecast-link')).toBeVisible();
-    await expect.poll(() => seen.length).toBeGreaterThan(0);
+    await expect.poll(() => requests.filter(r => r.upstream === 'nominatim').length)
+        .toBe(1);
 
-    // Whether the Fetch API itself keeps the header.
-    const headerKept = await page.evaluate(() => {
-        const req = new Request('https://example.invalid/',
-            { headers: { 'User-Agent': 'dhmz-widget/1.0' } });
-        return req.headers.get('User-Agent');
-    });
+    expect(await page.evaluate(() => window.__nominatimInits))
+        .toEqual([{ headers: null }]);
 
     // Probe: a header that certainly needs a preflight, to show that the CDP listener
     // above does see preflights when they happen.
@@ -676,7 +673,8 @@ test('observe the Nominatim request headers and preflight', async ({ page }) => 
     ).catch(() => {}));
     await expect.poll(() => cdpSeen.some(r => r.initiator === 'preflight')).toBe(true);
 
-    console.log('Request.headers.get("User-Agent"):', JSON.stringify(headerKept));
-    console.log('Playwright requests:', JSON.stringify(seen, null, 1));
-    console.log('CDP requests:', JSON.stringify(cdpSeen, null, 1));
+    // The app's own request went out as a simple request, without a preflight.
+    const appRequests = cdpSeen.filter(r => !r.url.includes('probe=1'));
+    expect(appRequests.length).toBeGreaterThan(0);
+    expect(appRequests.filter(r => r.initiator === 'preflight')).toEqual([]);
 });
