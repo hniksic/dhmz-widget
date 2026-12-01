@@ -203,8 +203,9 @@ export const DhmzParser = {
      */
     extractStations(xmlDoc, measurementTime) {
         const stations = xmlDoc.querySelectorAll('Grad');
+        // No prototype, so that remote station names such as "__proto__" are plain keys
         /** @type {Object<string, StationData>} */
-        const result = {};
+        const result = Object.create(null);
 
         stations.forEach(station => {
             const nameEl = station.querySelector('GradIme');
@@ -398,8 +399,9 @@ export const PljusakParser = {
      */
     extractStations(podaci) {
         const I = this.INDICES;
+        // No prototype, so that remote station names such as "__proto__" are plain keys
         /** @type {Object<string, StationData>} */
-        const result = {};
+        const result = Object.create(null);
         const now = Date.now();
 
         for (const entry of podaci) {

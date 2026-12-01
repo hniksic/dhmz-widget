@@ -32,6 +32,13 @@ test('a malformed DHMZ hour is never displayed as NaN', async ({ page }) => {
     await expect(page.locator('#time')).not.toContainText('NaN');
 });
 
+test('a DHMZ station named __proto__ is listed like any other', async ({ page }) => {
+    const stations = [...DHMZ_STATIONS, { ...DHMZ_STATIONS[2], name: '__proto__' }];
+    await load(page, dhmzXml({ stations }));
+    await expect(page.locator('.location-option[data-value="__proto__"]')).toHaveCount(1);
+    await expect(page.locator('.location-option[data-value="Split-Marjan"]')).toHaveCount(1);
+});
+
 test.describe('device in the Zagreb timezone', () => {
     test('control: three-hour-old DHMZ data is marked stale', async ({ page }) => {
         await load(page, dhmzXml({ time: new Date(Date.now() - 3 * HOUR) }));
