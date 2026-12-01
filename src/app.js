@@ -181,8 +181,11 @@ StationMap.init();
 // Initial data fetch
 fetchWeatherData();
 
-// Auto-refresh on interval
-setInterval(fetchWeatherData, REFRESH_INTERVAL);
+// Auto-refresh on interval while the page is visible. A hidden page is not refreshed;
+// the handlers below refresh it when it is shown again.
+setInterval(() => {
+    if (document.visibilityState !== 'hidden') fetchWeatherData();
+}, REFRESH_INTERVAL);
 
 // Auto-refresh when returning to the app (mobile PWA)
 // Multiple events for reliability; throttled via lastRefresh, set whenever a load starts
