@@ -67,6 +67,7 @@ const YRNO_FOUND = {
 };
 const YRNO_NAMED_URL = 'https://www.yr.no/en/forecast/daily-table/2-3186886';
 const GRIC_FALLBACK_URL = 'https://www.yr.no/en/forecast/daily-table/45.8140,15.9720';
+const SPLIT_FALLBACK_URL = 'https://www.yr.no/en/forecast/daily-table/43.5080,16.4260';
 
 const NOMINATIM_FOUND = {
     contentType: 'application/json',
@@ -463,9 +464,14 @@ test('control: the DHMZ condition line is set once per load', async ({ page }) =
 test('a transient yr.no failure is not cached for the session', async ({ page }) => {
     const lines = collectConsole(page);
     let yrnoUp = false;
+    const yrnoRecovered = gate();
     const requests = await mockNetwork(page, {
         nominatim: NOMINATIM_FOUND,
-        yrno: () => (yrnoUp ? YRNO_FOUND : { status: 503, body: 'unavailable' }),
+        yrno: async () => {
+            if (!yrnoUp) return { status: 503, body: 'unavailable' };
+            await yrnoRecovered.promise;
+            return YRNO_FOUND;
+        },
     });
     await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
     await stubGeolocation(page, 'denied');
@@ -481,14 +487,95 @@ test('a transient yr.no failure is not cached for the session', async ({ page })
     const yrnoBefore = requests.filter(r => r.upstream === 'yrno').length;
     await page.locator('#condition-container').click();
     await expect.poll(() => count(lines, 'Displaying:')).toBe(2);
-    await expect(link).toBeVisible();
 
+    // While the retry waits for yr.no, the fallback link stays up.
+    await expect.poll(() => requests.filter(r => r.upstream === 'yrno').length)
+        .toBeGreaterThan(yrnoBefore);
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', GRIC_FALLBACK_URL);
+
+    // Once the retry succeeds, the link switches to the named location.
+    yrnoRecovered.open();
+    await expect(link).toBeVisible();
     await expect.soft(link).toHaveAttribute('href', YRNO_NAMED_URL, { timeout: 2000 });
     const yrnoAfter = requests.filter(r => r.upstream === 'yrno').length;
     console.log(`yr.no requests: ${yrnoBefore} during the failed lookup, `
         + `${yrnoAfter - yrnoBefore} after recovery`);
-    expect.soft(yrnoAfter).toBeGreaterThan(yrnoBefore);
+    // Two searches (the Nominatim query "Gornji Grad, Zagreb" and the station name), each
+    // tried on two proxies while yr.no fails, then each answered by the first proxy.
+    expect.soft(yrnoBefore).toBe(4);
+    expect.soft(yrnoAfter - yrnoBefore).toBe(2);
 });
+
+test('a retried forecast lookup that ends after a station switch leaves the link alone',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        let yrnoUp = false;
+        const gricRetry = gate();
+        const requests = await mockNetwork(page, {
+            // Only Zagreb-Grič has a place name; Split-Marjan's lookup finds no match.
+            nominatim: ({ url }) => (url.includes('lat=45.814') ? NOMINATIM_FOUND : '{}'),
+            yrno: async ({ url }) => {
+                if (!yrnoUp) return { status: 503, body: 'unavailable' };
+                if (!url.includes('Split')) await gricRetry.promise;
+                return url.includes('Split')
+                    ? { contentType: 'application/json', body: '{}' }
+                    : YRNO_FOUND;
+            },
+        });
+        await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        const link = page.locator('#forecast-link');
+        await expect(link).toHaveAttribute('href', GRIC_FALLBACK_URL);
+        await expect(link).toBeVisible();
+
+        // Retry for Zagreb-Grič, stuck at yr.no.
+        yrnoUp = true;
+        const yrnoBefore = requests.filter(r => r.upstream === 'yrno').length;
+        await page.locator('#condition-container').click();
+        await expect.poll(() => count(lines, 'Displaying:')).toBe(2);
+        await expect.poll(() => requests.filter(r => r.upstream === 'yrno').length)
+            .toBeGreaterThan(yrnoBefore);
+
+        // Switch to Split-Marjan, whose lookup ends with its coordinate URL.
+        await page.locator('#location-trigger').click();
+        await page.locator('.location-option[data-value="Split-Marjan"]').click();
+        await expect(page.locator('#title')).toHaveText('Split');
+        await expect(link).toHaveAttribute('href', SPLIT_FALLBACK_URL);
+        await expect(link).toBeVisible();
+
+        // Zagreb-Grič's retry succeeds now, but its render has been superseded.
+        gricRetry.open();
+        await expect.poll(() => count(lines, 'yr.no: 2-3186886')).toBe(1);
+        await expect.soft(link).toHaveAttribute('href', SPLIT_FALLBACK_URL,
+            { timeout: 500 });
+        await expect.soft(link).toBeVisible({ timeout: 500 });
+    });
+
+test('control: a lookup that found no close match is kept for the session',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        // yr.no answers, but with no locations.
+        const requests = await mockNetwork(page, { nominatim: NOMINATIM_FOUND });
+        await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+        await stubGeolocation(page, 'denied');
+        await page.goto(APP_URL);
+
+        const link = page.locator('#forecast-link');
+        await expect(link).toHaveAttribute('href', GRIC_FALLBACK_URL);
+        await expect(link).toBeVisible();
+        const yrnoBefore = requests.filter(r => r.upstream === 'yrno').length;
+        expect(yrnoBefore).toBe(2);
+
+        await page.locator('#condition-container').click();
+        await expect.poll(() => count(lines, 'Displaying:')).toBe(2);
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute('href', GRIC_FALLBACK_URL);
+        expect(requests.filter(r => r.upstream === 'yrno').length).toBe(yrnoBefore);
+        expect(requests.filter(r => r.upstream === 'nominatim').length).toBe(1);
+    });
 
 test('control: a working yr.no yields the named forecast URL', async ({ page }) => {
     await mockNetwork(page, { nominatim: NOMINATIM_FOUND, yrno: YRNO_FOUND });

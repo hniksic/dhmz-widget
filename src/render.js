@@ -11,7 +11,10 @@ import {
     getSelectedLocationCoords, setSelectedLocationCoords
 } from './config.js';
 import { log, warn } from './log.js';
-import { Geolocation, getStationForLocation, findNearestStation, getYrnoForecastUrl } from './geo.js';
+import {
+    Geolocation, getStationForLocation, findNearestStation, getYrnoForecastUrl,
+    getYrnoRetryFallbackUrl
+} from './geo.js';
 import { hide, show, setText, LocationPicker } from './ui.js';
 import { fetchCurrentWeather } from './current-weather.js';
 import { generateWeatherDescription } from './nlg.js';
@@ -238,11 +241,18 @@ async function render(station, distance) {
         document.getElementById('wind-container').classList.remove('empty');
     }
 
-    // Update yr.no forecast link (reverse geocode coordinates, search yr.no)
+    // Update yr.no forecast link (reverse geocode coordinates, search yr.no). The link is
+    // hidden until the lookup resolves, except while a lookup that failed before is
+    // retried: its fallback URL is shown meanwhile.
     const forecastLink = document.getElementById('forecast-link');
     if (forecastLink) {
         forecastLink.style.visibility = 'hidden';
         if (isFinite(station.lat) && isFinite(station.lon)) {
+            const retryFallbackUrl = getYrnoRetryFallbackUrl(station.lat, station.lon);
+            if (retryFallbackUrl) {
+                forecastLink.href = retryFallbackUrl;
+                forecastLink.style.visibility = 'visible';
+            }
             getYrnoForecastUrl(station.lat, station.lon, station.name).then(url => {
                 if (thisRender === renderGeneration) {
                     forecastLink.href = url;
