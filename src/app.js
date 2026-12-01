@@ -14,7 +14,7 @@ import {
 import { log, warn, error } from './log.js';
 import './parsers.js';  // Side-effect: registers parsers
 import { Geolocation } from './geo.js';
-import { LocationPicker, SourceSwitcher, hideToast, showToast } from './ui.js';
+import { LocationPicker, SourceSwitcher, OverlayHistory, hideToast, showToast } from './ui.js';
 import { renderSelectedStation, renderError } from './render.js';
 import { StationMap } from './map.js';
 
@@ -226,17 +226,25 @@ document.getElementById('toast-dismiss').addEventListener('click', hideToast);
  * exiting the app.
  *
  * How it works:
- * - open()/openModal() push a history state
- * - close()/closeModal() pop history by default (popHistory=true)
- * - The popstate handler closes whatever is open (with popHistory=false
+ * - open()/openModal() push a history state (via OverlayHistory.push())
+ * - close()/closeModal() pop history by default (popHistory=true), which
+ *   calls history.back() via OverlayHistory.pop()
+ * - The popstate handler ignores the popstates caused by those pops, since
+ *   the overlay is already closed and another one may have been opened
+ *   before the popstate arrived. Any other popstate comes from the back
+ *   button, and the handler closes whatever is open (with popHistory=false
  *   since the browser already popped the state)
  *
- * Special case - dropdown → map transition:
+ * Special case - dropdown -> map transition:
  * - close(false) skips history.back() to avoid triggering popstate
  * - openModal(true) uses replaceState instead of pushState
  * - This keeps a single history entry, so back closes the map cleanly
+ *
+ * OverlayHistory in ui.js documents how an overlay opened while a pop is
+ * still pending gets its history entry.
  */
 window.addEventListener('popstate', () => {
+    if (OverlayHistory.consumePopstate()) return;
     if (StationMap.isOpen()) {
         StationMap.closeModal(false);
     } else if (LocationPicker.isOpen()) {

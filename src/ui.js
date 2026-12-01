@@ -70,6 +70,77 @@ export function hideToast() {
 const SHOW_MAP_OPTION = '__show_map__';
 
 // =============================================================================
+// OVERLAY HISTORY
+// =============================================================================
+
+/**
+ * OverlayHistory - History entries of the dropdown and the map modal, so that the
+ * Android back button closes them instead of leaving the app (see HISTORY MANAGEMENT in
+ * app.js).
+ *
+ * Closing an overlay from the UI pops its entry with history.back(), whose popstate
+ * arrives asynchronously. If an overlay is opened before that popstate arrives, the
+ * popstate must not close it, and it cannot simply push its entry either: Chromium
+ * then lands the pending back on the entry before the closed overlay's, so the new
+ * overlay is left without an entry. So while a back is pending:
+ * - push() defers the new entry until all pending popstates have arrived
+ * - pop() drops the most recent deferred entry if there is one, like history.back()
+ *   would drop the most recent real entry
+ * - consumePopstate() recognizes the popstate as ours, so the popstate handler ignores it
+ */
+export const OverlayHistory = {
+    /** Number of history.back() calls whose popstate has not arrived yet */
+    pendingBacks: 0,
+    /** States of the entries to push once the pending backs are done, oldest first */
+    deferred: [],
+
+    /**
+     * Add a history entry for an overlay that was just opened.
+     * @param {Object} state - History state of the entry
+     * @param {boolean} [replace=false] - Replace the current entry instead of pushing
+     *        one. Used when one overlay takes over the entry of another.
+     */
+    push(state, replace = false) {
+        if (this.pendingBacks > 0) {
+            if (replace && this.deferred.length > 0) {
+                this.deferred[this.deferred.length - 1] = state;
+            } else {
+                this.deferred.push(state);
+            }
+        } else if (replace) {
+            history.replaceState(state, '');
+        } else {
+            history.pushState(state, '');
+        }
+    },
+
+    /** Remove the history entry of an overlay that was just closed from the UI. */
+    pop() {
+        if (this.deferred.length > 0) {
+            this.deferred.pop();
+        } else {
+            this.pendingBacks++;
+            history.back();
+        }
+    },
+
+    /**
+     * Called first by the popstate handler.
+     * @returns {boolean} True if the popstate was caused by pop() rather than the back
+     *          button; the overlay it belongs to is already closed.
+     */
+    consumePopstate() {
+        if (this.pendingBacks === 0) return false;
+        this.pendingBacks--;
+        if (this.pendingBacks === 0) {
+            for (const state of this.deferred) history.pushState(state, '');
+            this.deferred = [];
+        }
+        return true;
+    },
+};
+
+// =============================================================================
 // LOCATION PICKER
 // =============================================================================
 
@@ -104,7 +175,7 @@ export const LocationPicker = {
     open() {
         this.getDropdown().hidden = false;
         // Push state so Android back button closes dropdown instead of exiting app
-        history.pushState({ dropdown: true }, '');
+        OverlayHistory.push({ dropdown: true });
         // Scroll selected station into view
         const selected = this.getDropdown().querySelector('.location-option.selected');
         if (selected) {
@@ -120,7 +191,7 @@ export const LocationPicker = {
     close(popHistory = true) {
         if (!this.isOpen()) return;
         this.getDropdown().hidden = true;
-        if (popHistory) history.back();
+        if (popHistory) OverlayHistory.pop();
     },
 
     toggle() {

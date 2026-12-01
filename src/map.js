@@ -9,7 +9,7 @@ import {
     getSelectedLocationCoords
 } from './config.js';
 import { Geolocation, findNearestStation, haversineDistance } from './geo.js';
-import { LocationPicker, SourceSwitcher } from './ui.js';
+import { LocationPicker, SourceSwitcher, OverlayHistory } from './ui.js';
 
 // =============================================================================
 // SVG MAP OUTLINE
@@ -672,11 +672,7 @@ export const StationMap = {
         this.updatePositions();
         document.getElementById('map-modal').hidden = false;
         // Push/replace state so Android back button closes modal instead of exiting app
-        if (replaceState) {
-            history.replaceState({ mapModal: true }, '');
-        } else {
-            history.pushState({ mapModal: true }, '');
-        }
+        OverlayHistory.push({ mapModal: true }, replaceState);
     },
 
     /**
@@ -690,7 +686,7 @@ export const StationMap = {
         this.hideTooltip();
         this.clearHighlight();
         this.clearTapped();
-        if (popHistory) history.back();
+        if (popHistory) OverlayHistory.pop();
     },
 
     // --- Mouse Input Handlers ---
