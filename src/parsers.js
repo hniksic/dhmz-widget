@@ -267,6 +267,13 @@ export const PljusakParser = {
     MAX_AGE_MS: 12 * 60 * 60 * 1000,
 
     /**
+     * How far a timestamp may be ahead of the current Zagreb time and still count as
+     * current (15 minutes). This absorbs clock skew between a station and the device.
+     * A timestamp further ahead is taken to be from the previous day.
+     */
+    FUTURE_TOLERANCE_MINUTES: 15,
+
+    /**
      * Parses pljusak.com HTML response and returns station data.
      * @param {string} htmlText - Raw HTML response containing JavaScript
      * @returns {Object<string, StationData>}
@@ -321,12 +328,17 @@ export const PljusakParser = {
         const nowMinute = parseInt(parts.minute, 10);
         const nowSecond = parseInt(parts.second, 10);
 
-        // Compute "minutes ago", wrapping across midnight (yesterday's data).
-        // Stations whose readings are >12h old are filtered upstream.
+        // Compute "minutes ago", wrapping across midnight. The result lies between
+        // FUTURE_TOLERANCE_MINUTES in the future and 24 hours minus that tolerance in the
+        // past, so a timestamp slightly ahead of now stays slightly ahead, also when the
+        // two fall on either side of midnight. Stations whose readings are >12h old are
+        // filtered upstream.
         const nowMinutesOfDay = nowHour * 60 + nowMinute + nowSecond / 60;
         const measMinutesOfDay = measHour * 60 + measMinute;
+        const tolerance = this.FUTURE_TOLERANCE_MINUTES;
         let diffMinutes = nowMinutesOfDay - measMinutesOfDay;
-        if (diffMinutes < 0) diffMinutes += 24 * 60;
+        if (diffMinutes < -tolerance) diffMinutes += 24 * 60;
+        else if (diffMinutes > 24 * 60 - tolerance) diffMinutes -= 24 * 60;
 
         return new Date(now.getTime() - diffMinutes * 60 * 1000);
     },

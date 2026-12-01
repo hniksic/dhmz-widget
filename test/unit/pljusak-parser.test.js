@@ -55,6 +55,36 @@ test('a station two minutes ahead of the device clock is not filtered out', t =>
     assert.deepEqual(Object.keys(stations).sort(), ['Ahead', 'On time']);
 });
 
+test('a timestamp well ahead of the device clock is taken to be from yesterday', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    const parsed = PljusakParser.parseTime('20:00:00');
+    const ageHours = (NOW - parsed.getTime()) / (60 * MINUTE);
+    assert.ok(ageHours > 16 && ageHours < 18, `age was ${ageHours.toFixed(2)} hours`);
+    const stations = PljusakParser.extractStations([
+        entry('Yesterday', '20:00:00'),
+        entry('On time', '12:58:00'),
+    ]);
+    assert.deepEqual(Object.keys(stations), ['On time']);
+});
+
+test('a reading from before midnight parses to yesterday evening', t => {
+    // 2026-12-01 00:30:00 in Europe/Zagreb
+    const now = Date.UTC(2026, 10, 30, 23, 30, 0, 123);
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const parsed = PljusakParser.parseTime('22:00:00');
+    const ageMinutes = (now - parsed.getTime()) / MINUTE;
+    assert.ok(ageMinutes >= 150 && ageMinutes < 151, `age was ${ageMinutes} minutes`);
+});
+
+test('a timestamp slightly ahead across midnight is treated as current', t => {
+    // 2026-11-30 23:58:00 in Europe/Zagreb
+    const now = Date.UTC(2026, 10, 30, 22, 58, 0, 123);
+    t.mock.timers.enable({ apis: ['Date'], now });
+    const parsed = PljusakParser.parseTime('00:01:00');
+    const ageMinutes = (now - parsed.getTime()) / MINUTE;
+    assert.ok(Math.abs(ageMinutes) < 5, `age was ${ageMinutes.toFixed(1)} minutes`);
+});
+
 test('the same timestamp parses to the same instant on consecutive fetches', t => {
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
     const first = PljusakParser.parseTime('12:55:00').getTime();
