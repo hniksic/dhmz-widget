@@ -202,6 +202,18 @@ export const LocationPicker = {
         }
     },
 
+    /**
+     * Open the map modal. If the dropdown is open, it is closed and the map takes over
+     * its history entry instead of pushing another, so that only the map is open and
+     * back closes it with nothing left open.
+     */
+    openMap() {
+        if (!this.getStationMap) return;
+        const fromDropdown = this.isOpen();
+        this.close(false);
+        this.getStationMap().openModal(fromDropdown);
+    },
+
     // --- Option Management ---
     /**
      * Populate dropdown with station options.
@@ -251,12 +263,7 @@ export const LocationPicker = {
         mapOpt.setAttribute('role', 'option');
         mapOpt.dataset.value = SHOW_MAP_OPTION;
         mapOpt.textContent = 'Izaberi na karti...';
-        mapOpt.addEventListener('click', () => {
-            self.close(false);  // Don't pop history, map will replace the state
-            if (self.getStationMap) {
-                self.getStationMap().openModal(true);  // Replace dropdown's history entry
-            }
-        });
+        mapOpt.addEventListener('click', () => self.openMap());
         dropdown.appendChild(mapOpt);
 
         // Add all station options (including unavailable entries)
@@ -379,10 +386,7 @@ export const LocationPicker = {
                     !options[currentIndex].classList.contains('unavailable')) {
                     const value = options[currentIndex].dataset.value;
                     if (value === SHOW_MAP_OPTION) {
-                        this.close(false);  // Don't pop history, map will replace the state
-                        if (this.getStationMap) {
-                            this.getStationMap().openModal(true);  // Replace dropdown's history entry
-                        }
+                        this.openMap();
                     } else {
                         this.select(value);
                     }
@@ -416,9 +420,7 @@ export const LocationPicker = {
         document.getElementById('map-trigger').addEventListener('click', (e) => {
             e.stopPropagation();
             e.currentTarget.blur();
-            if (self.getStationMap) {
-                self.getStationMap().openModal();
-            }
+            self.openMap();
         });
 
         // Toggle on trigger click

@@ -204,22 +204,62 @@ test('control: back closes the dropdown and then the map without leaving the app
         await backCloses(page, map(page));
     });
 
-test('D10 control: one click that closes both overlays leaves back working',
-    async ({ page }) => {
-        await load(page);
-        // The map button does not close an open dropdown, so both end up open, and the
-        // map's close button then closes both, popping two entries within one click.
-        await page.locator('#location-trigger').click();
-        await page.locator('#map-trigger').click();
-        await expect(dropdown(page)).toBeVisible();
-        await expect(map(page)).toBeVisible();
-        await page.locator('#map-close').click();
-        await settleHistory(page);
-        expect(await page.evaluate(() => __hist.backs)).toBe(2);
-        await expect(dropdown(page)).toBeHidden();
-        await expect(map(page)).toBeHidden();
+test.describe('the map button with the dropdown open', () => {
+    test('leaves only the map open, and back then closes it with nothing open',
+        async ({ page }) => {
+            await load(page);
+            const baseState = await page.evaluate(() => history.state);
+            await page.locator('#location-trigger').click();
+            await expect(dropdown(page)).toBeVisible();
 
-        await page.locator('#location-trigger').click();
-        await expect(dropdown(page)).toBeVisible();
-        await backCloses(page, dropdown(page));
-    });
+            await page.locator('#map-trigger').click();
+            await expect(map(page)).toBeVisible();
+            await expect(dropdown(page)).toBeHidden();
+
+            await backCloses(page, map(page));
+            await expect(dropdown(page)).toBeHidden();
+            // Back on the app's own entry, so the next back leaves the app as it should
+            // with nothing open.
+            expect(await page.evaluate(() => history.state)).toEqual(baseState);
+        });
+
+    test('leaves only the map open, and its close button then leaves back working',
+        async ({ page }) => {
+            await load(page);
+            const baseState = await page.evaluate(() => history.state);
+            await page.locator('#location-trigger').click();
+            await page.locator('#map-trigger').click();
+            await expect(map(page)).toBeVisible();
+            await expect(dropdown(page)).toBeHidden();
+
+            await page.locator('#map-close').click();
+            await settleHistory(page);
+            await expect(map(page)).toBeHidden();
+            await expect(dropdown(page)).toBeHidden();
+            expect(await page.evaluate(() => __hist.backs)).toBe(1);
+            expect(await page.evaluate(() => history.state)).toEqual(baseState);
+
+            await page.locator('#location-trigger').click();
+            await expect(dropdown(page)).toBeVisible();
+            await backCloses(page, dropdown(page));
+        });
+
+    test('opened while the back of a closed map is pending, back closes the map',
+        async ({ page }) => {
+            await load(page);
+            const baseState = await page.evaluate(() => history.state);
+            await page.locator('#map-trigger').click();
+            await expect(map(page)).toBeVisible();
+
+            // Close the map, open the dropdown and press the map button, all before the
+            // popstate of the close arrives.
+            await clickInOneTask(page, 'map-close', 'location-trigger', 'map-trigger');
+            await settleHistory(page);
+            await expect(dropdown(page)).toBeHidden();
+            await expect(map(page)).toBeVisible();
+
+            await backCloses(page, map(page));
+            await expect(dropdown(page)).toBeHidden();
+            expect(await page.evaluate(() => history.state)).toEqual(baseState);
+        });
+});

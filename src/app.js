@@ -235,7 +235,9 @@ document.getElementById('toast-dismiss').addEventListener('click', hideToast);
  *   button, and the handler closes whatever is open (with popHistory=false
  *   since the browser already popped the state)
  *
- * Special case - dropdown -> map transition:
+ * Special case - dropdown -> map transition (LocationPicker.openMap(), called from the
+ * dropdown's "Izaberi na karti..." entry, or from the map button while the dropdown
+ * is open):
  * - close(false) skips history.back() to avoid triggering popstate
  * - openModal(true) uses replaceState instead of pushState
  * - This keeps a single history entry, so back closes the map cleanly
