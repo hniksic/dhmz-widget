@@ -19,15 +19,28 @@ import { generateWeatherDescription } from './nlg.js';
 /** Counter to track render operations for race condition prevention */
 let renderGeneration = 0;
 
-/** Name of the currently displayed station, for avoiding redundant renders */
+/**
+ * Name of the station whose weather is on screen, for avoiding redundant renders.
+ * Null while an error or status message covers the weather, so that the next render
+ * is never skipped as redundant.
+ */
 let currentlyDisplayedStation = null;
 
-/** Key data fields from last render, for detecting unchanged data */
+/** Key data fields from last render, for detecting unchanged data. Null as above. */
 let lastRenderedData = null;
 
 /** Returns the name of the currently displayed station */
 export function getCurrentlyDisplayedStation() {
     return currentlyDisplayedStation;
+}
+
+/**
+ * Forgets the last rendered station. Called when an error or status message replaces
+ * or covers the weather, so the next render of any station is not skipped as unchanged.
+ */
+function forgetRenderedStation() {
+    currentlyDisplayedStation = null;
+    lastRenderedData = null;
 }
 
 /**
@@ -235,6 +248,7 @@ async function render(station, distance) {
  * @param {string} message
  */
 export function renderError(message) {
+    forgetRenderedStation();
     hide('weather');
     hide('status');
     setText('error-message', message);
@@ -247,6 +261,7 @@ export function renderError(message) {
  * @param {boolean} [showCancel=true] - Whether to show the cancel button
  */
 function renderStatus(message, showCancel = true) {
+    forgetRenderedStation();
     hide('error');
     // Don't hide weather - status overlays it
     setText('status-message', message);

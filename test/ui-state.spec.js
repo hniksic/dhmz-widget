@@ -192,6 +192,42 @@ test.describe('error screen is cleared by the next successful render', () => {
             await expect(page.locator('#error')).toBeHidden();
             await expect(page.locator('#weather')).toBeVisible();
         });
+
+    test('locating that resolves to the displayed station clears the overlay',
+        async ({ page }) => {
+            // Geolocation requests stay pending until the test resolves them all.
+            await page.addInitScript(() => {
+                const pending = [];
+                window.__resolveGeolocation = (lat, lon) => {
+                    for (const success of pending.splice(0)) {
+                        success({ coords: { latitude: lat, longitude: lon } });
+                    }
+                };
+                Object.defineProperty(navigator, 'geolocation', {
+                    configurable: true,
+                    value: { getCurrentPosition: success => { pending.push(success); } },
+                });
+            });
+            await instrumentHistory(page);
+            await mockNetwork(page, { dhmz: () => dhmzXml({ time: FIXED_TIME }) });
+            await seedStorage(page, { source: 'dhmz', location: 'Zagreb-Grič' });
+            await page.goto(APP_URL);
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+
+            // Pick "Najbliža" while the location is still unknown.
+            await page.locator('#location-trigger').click();
+            await page.locator('.location-option[data-value="Najbliža"]').click();
+            await expect(page.locator('#status')).toBeVisible();
+            await expect(page.locator('#status-message')).toHaveText('Tražim lokaciju...');
+            await settleHistory(page);
+
+            // The location turns out to be next to the station that was displayed.
+            await page.evaluate(() => __resolveGeolocation(45.814, 15.972));
+
+            await expect(page.locator('#status')).toBeHidden();
+            await expect(page.locator('#weather')).toBeVisible();
+            await expect(page.locator('#temperature')).toHaveText('5.2');
+        });
 });
 
 // =============================================================================

@@ -145,7 +145,9 @@ export const Geolocation = {
                 // cachedStations may be null here if a source toggle cleared it
                 // while this geolocation request was in flight.
                 if (getSelectedLocation() === NEAREST_LOCATION && self.onRender && cachedStations) {
-                    // Only re-render if the nearest station is different from what's displayed
+                    // Only re-render if the nearest station is different from what's
+                    // displayed. While an error or status message is shown, no station
+                    // counts as displayed, so the render always happens.
                     const nearest = findNearestStation(cachedStations, self.coords.lat, self.coords.lon);
                     if (!nearest || nearest.name !== getCurrentlyDisplayedStation()) {
                         self.onRender();
