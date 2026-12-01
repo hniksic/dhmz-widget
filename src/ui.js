@@ -301,7 +301,11 @@ export const LocationPicker = {
 
             case 'Enter':
                 e.preventDefault();
-                if (currentIndex >= 0) {
+                // An unavailable entry can be focused with the arrow keys and type-ahead,
+                // so the user can see where the saved station sits, but like a click,
+                // Enter does nothing on it.
+                if (currentIndex >= 0 &&
+                    !options[currentIndex].classList.contains('unavailable')) {
                     const value = options[currentIndex].dataset.value;
                     if (value === SHOW_MAP_OPTION) {
                         this.close(false);  // Don't pop history, map will replace the state
