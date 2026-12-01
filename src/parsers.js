@@ -212,6 +212,7 @@ export const DhmzParser = {
 
             const name = nameEl.textContent.trim();
             if (!name) return;
+            // NaN if missing or malformed; such a station is still selectable by name
             const lat = parseFloat(station.querySelector('Lat')?.textContent);
             const lon = parseFloat(station.querySelector('Lon')?.textContent);
             const data = station.querySelector('Podatci');

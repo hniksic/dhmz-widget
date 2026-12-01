@@ -387,8 +387,10 @@ export async function renderSelectedStation(forceRender = false) {
 
     // Save station coords so we can find nearest if this station disappears. A substitute
     // station's coords are not saved: the saved coords keep describing the selected
-    // station, so that repeated fallbacks do not drift away from it.
-    if (!isSubstitute && result.station.lat != null && result.station.lon != null) {
+    // station, so that repeated fallbacks do not drift away from it. A station without
+    // valid coords (DHMZ can report them as non-numeric) saves none.
+    if (!isSubstitute && Number.isFinite(result.station.lat)
+            && Number.isFinite(result.station.lon)) {
         setSelectedLocationCoords(result.station.lat, result.station.lon);
     }
 

@@ -639,3 +639,61 @@ test('control: showing the selected station itself saves its coords',
             JSON.parse(localStorage.getItem('selected-location-coords'))))
             .toEqual({ lat: 45.822, lon: 16.034 });
     });
+
+// =============================================================================
+// Saved coords of a station without valid coordinates
+// =============================================================================
+
+/** DHMZ stations plus one whose latitude is not a number. */
+const STATIONS_WITH_BAD_LAT = [
+    ...DHMZ_STATIONS,
+    { ...DHMZ_STATIONS[0], name: 'Bjelovar', lat: 'n/a', lon: 16.84 },
+];
+
+test('a vanished station without valid coords is not replaced by one nearest to (0, 0)',
+    async ({ page }) => {
+        const lines = collectConsole(page);
+        await mockNetwork(page, {
+            dhmz: ({ n }) => dhmzXml({
+                time: FIXED_TIME,
+                stations: n === 1 ? STATIONS_WITH_BAD_LAT : DHMZ_STATIONS,
+            }),
+        });
+        await seedStorage(page, { source: 'dhmz', location: 'Bjelovar' });
+        // In Zagreb, next to Zagreb-Grič
+        await stubGeolocation(page, { lat: 45.815, lon: 15.975 });
+        await page.goto(APP_URL);
+
+        // The station stays selectable by name, but has no coords to save.
+        await expect(page.locator('#title')).toHaveText('Bjelovar');
+        await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+        expect(await page.evaluate(() => localStorage.getItem('selected-location-coords')))
+            .toBeNull();
+
+        // The station disappears from the data. Split-Marjan is the station nearest to
+        // (0, 0); the user's own position points to Zagreb-Grič.
+        await page.locator('#condition-container').click();
+        await expect.poll(() => lines.filter(l => l.includes('Displaying:')).length)
+            .toBe(2);
+        await expect(page.locator('#title')).toHaveText('Zagreb');
+        await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+        expect(lines.filter(l => l.includes('by saved coords'))).toEqual([]);
+    });
+
+test('saved coords that are not numbers are ignored', async ({ page }) => {
+    const lines = collectConsole(page);
+    await mockNetwork(page, { dhmz: () => dhmzXml({ time: FIXED_TIME }) });
+    await seedStorageWithCoords(page, {
+        source: 'dhmz', location: 'Bjelovar', coords: { lat: null, lon: null },
+    });
+    await stubGeolocation(page, { lat: 45.815, lon: 15.975 });
+    await page.goto(APP_URL);
+
+    // Bjelovar is not in the data. Saved coords of null would stand for (0, 0), whose
+    // nearest station is Split-Marjan; without usable coords, "Najbliža" takes over.
+    await expect.poll(() => lines.filter(l => l.includes('Displaying:')).length)
+        .toBeGreaterThan(0);
+    await expect(page.locator('#widget')).not.toHaveClass(/refreshing/);
+    await expect(page.locator('#subtitle-value')).toHaveText('Grič');
+    expect(lines.filter(l => l.includes('by saved coords'))).toEqual([]);
+});

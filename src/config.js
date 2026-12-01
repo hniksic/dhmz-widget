@@ -408,14 +408,15 @@ export function setSelectedLocationCoords(lat, lon) {
 
 /**
  * Get saved coordinates of the selected station.
- * @returns {{lat: number, lon: number} | null}
+ * @returns {{lat: number, lon: number} | null} null unless both saved values are finite
+ *          numbers
  */
 export function getSelectedLocationCoords() {
     const raw = storageGet(LOCATION_KEY + '-coords');
     if (!raw) return null;
     try {
         const { lat, lon } = JSON.parse(raw);
-        if (isFinite(lat) && isFinite(lon)) return { lat, lon };
+        if (Number.isFinite(lat) && Number.isFinite(lon)) return { lat, lon };
     } catch { /* ignore */ }
     return null;
 }
