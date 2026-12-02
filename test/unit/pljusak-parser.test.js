@@ -1,7 +1,5 @@
 /**
- * Node-level tests for the pljusak.com parser (no browser needed).
- *
- * Run with: node --test test/unit/
+ * Tests of the pljusak.com parser on its own, without the rest of the app.
  */
 
 import { test, before, afterEach } from 'node:test';

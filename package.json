@@ -4,10 +4,13 @@
   "type": "module",
   "scripts": {
     "build": "node build.js",
-    "watch": "node build.js --watch"
+    "watch": "node build.js --watch",
+    "test": "node --test 'test/**/*.test.js'",
+    "test:browser": "node build.js && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "jsdom": "^29.1.1"
   }
 }
