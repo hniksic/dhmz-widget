@@ -47,7 +47,7 @@ Both sources:
 ├── proxy/                # HAProxy configuration for the self-hosted CORS proxy
 ├── test/                 # Tests, all run in Node
 │   ├── app/              # App tests: the whole app in jsdom (harness.js, fixtures.js)
-│   └── unit/             # Tests of single modules (pljusak parser, service worker)
+│   └── unit/             # Tests of single modules (pljusak parser, NLG, service worker)
 ├── build.js              # esbuild bundler script
 └── package.json          # npm scripts and dependencies
 ```

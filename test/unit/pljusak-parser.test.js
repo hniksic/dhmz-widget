@@ -145,3 +145,33 @@ test('the time label shows Zagreb wall-clock time on a device in another timezon
         else process.env.TZ = savedTz;
     }
 });
+
+test('the measurements beyond the displayed ones are parsed, and null where absent', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW });
+    // A row as pljusak.com serves it: 30 columns, rain known, UV not reported.
+    const full = [
+        ...entry('Full', '12:58:00', '-3.2'),
+        '12.4', '1.2', '3.0', '0.4', '2.6', '-2.5', '-5.0', '7.5', null, '-1.4', 'full',
+    ];
+    full[4] = '196';
+    const stations = PljusakParser.extractStations([full, entry('Short', '12:58:00')]);
+
+    assert.deepEqual(
+        (({ elevation, tempTrend, tempChange24h, tempMax, tempMin, gustMax, uv, rain1h,
+            rain6h, rainDay }) => ({
+            elevation, tempTrend, tempChange24h, tempMax, tempMin, gustMax, uv, rain1h,
+            rain6h, rainDay,
+        }))(stations['Full']),
+        {
+            elevation: 196, tempTrend: 0.1, tempChange24h: -1.4, tempMax: -2.5, tempMin: -5,
+            gustMax: 7.5, uv: null, rain1h: 0.4, rain6h: 2.6, rainDay: 1.2,
+        });
+
+    // A row cut short after the wind speed, as in older fixtures
+    const short = stations['Short'];
+    assert.equal(short.temperature, 5);
+    for (const field of ['tempChange24h', 'tempMax', 'tempMin', 'gustMax', 'uv', 'rain1h',
+                         'rain6h', 'rainDay']) {
+        assert.equal(short[field], null, field);
+    }
+});

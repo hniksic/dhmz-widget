@@ -444,4 +444,17 @@ export function getSelectedLocationCoords() {
  * @property {string|null} condition - Weather condition description, or null if the
  *           source supplies none (always null for pljusak.com)
  * @property {Date|null} measurementTime - When the measurement was taken
+ *
+ * The rest are only supplied by pljusak.com, and each is null where the station does not
+ * report it. They feed the generated condition text.
+ * @property {number|null} [elevation] - Elevation in m
+ * @property {number|null} [tempTrend] - Temperature trend in °C per hour
+ * @property {number|null} [tempChange24h] - Temperature change from 24 hours ago in °C
+ * @property {number|null} [tempMax] - Highest temperature today in °C
+ * @property {number|null} [tempMin] - Lowest temperature today in °C
+ * @property {number|null} [gustMax] - Strongest wind gust today in m/s
+ * @property {number|null} [uv] - UV index
+ * @property {number|null} [rain1h] - Precipitation in the last hour in mm
+ * @property {number|null} [rain6h] - Precipitation in the last 6 hours in mm
+ * @property {number|null} [rainDay] - Precipitation today in mm
  */

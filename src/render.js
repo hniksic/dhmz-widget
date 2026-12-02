@@ -264,23 +264,20 @@ async function render(station, distance) {
     show('weather');
 
     // pljusak.com reports no conditions, so the condition text is generated from the
-    // measured values, enhanced with weather conditions from the weather API. The API is
-    // only used for the condition text; the numbers (temperature, humidity, etc.) are
-    // solely from pljusak.com/DHMZ. The text is set once per render: from the weather
-    // conditions if they arrive, or from the measured values alone if the request fails
-    // or times out (fetchCurrentWeather() has its own timeout). It is the last step so
-    // that nothing else waits for it. Each render generates a new text, so a forced
-    // render (tap to refresh) rephrases it.
+    // station's measurements, the other stations' measurements (for comparison), and the
+    // weather conditions from the weather API. The API is only used for the condition
+    // text; the numbers (temperature, humidity, etc.) are solely from pljusak.com/DHMZ.
+    // The text is set once per render: with the weather conditions if they arrive, or
+    // from the measurements alone if the request fails or times out
+    // (fetchCurrentWeather() has its own timeout). It is the last step so that nothing
+    // else waits for it. Each render generates a new text, so a forced render (tap to
+    // refresh) rephrases it.
     if (DATA_SOURCE === 'pljusak') {
         const weather = await fetchCurrentWeather(station.lat, station.lon);
         if (thisRender !== renderGeneration) return;
-        const condition = generateWeatherDescription(
-            station.temperature,
-            station.humidity,
-            station.windSpeed,
-            null,
-            weather
-        );
+        const condition = generateWeatherDescription({
+            station, weather, stations: cachedStations,
+        });
         showCondition(condition, conditionKey);
     }
 }

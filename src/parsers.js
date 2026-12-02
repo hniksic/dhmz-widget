@@ -275,13 +275,28 @@ export const DhmzParser = {
  *   [10] Measurement time (HH:MM:SS)
  *   [11] Webcam URL (optional)
  *   [12] Temperature in °C
- *   [13] Temperature trend
+ *   [13] Temperature trend in °C per hour
  *   [14] Pressure in hPa
- *   [15] Pressure trend
+ *   [15] Pressure trend in hPa per hour
  *   [16] Humidity %
  *   [17] Wind direction (e.g., "SSW", "N")
  *   [18] Wind speed in m/s
- *   ...  additional fields for precipitation, min/max temps, etc.
+ *   [19] Precipitation this month in mm
+ *   [20] Precipitation today in mm
+ *   [21] Precipitation in the last 24 hours in mm
+ *   [22] Precipitation in the last hour in mm
+ *   [23] Precipitation in the last 6 hours in mm
+ *   [24] Highest temperature today in °C
+ *   [25] Lowest temperature today in °C
+ *   [26] Strongest wind gust today in m/s
+ *   [27] UV index
+ *   [28] Temperature change from 24 hours ago in °C
+ *   [29] Station identifier in pljusak.com URLs
+ *
+ * Columns from 13 on are null for stations that do not report the value; the
+ * precipitation columns are missing for about a quarter of the stations and UV for more.
+ * The meanings of columns 19 to 28 are those that pljusak.com's own map script
+ * (js/markeri14.js) gives them.
  */
 
 /**
@@ -307,16 +322,22 @@ export const PljusakParser = {
         ELEVATION: 4,
         TIME: 10,
         TEMPERATURE: 12,
+        TEMP_TREND: 13,
         PRESSURE: 14,
         PRESSURE_TREND: 15,
         HUMIDITY: 16,
         WIND_DIR: 17,
         WIND_SPEED: 18,
-        // Pljusak does not reliably expose dewpoint. Column 24 looks like a
-        // candidate but tracks air temperature within ~1 °C regardless of
-        // humidity (mean 9.5 °C deviation from Magnus across 596 stations);
-        // no other column is consistent across networks. If dewpoint is ever
-        // needed, source it from Open-Meteo.
+        RAIN_DAY: 20,
+        RAIN_1H: 22,
+        RAIN_6H: 23,
+        TEMP_MAX: 24,
+        TEMP_MIN: 25,
+        GUST_MAX: 26,
+        UV: 27,
+        TEMP_CHANGE_24H: 28,
+        // Pljusak does not expose dewpoint; it can be computed from the temperature and
+        // humidity.
     },
 
     /** Maximum age for readings - older stations are filtered out (12 hours) */
@@ -452,7 +473,18 @@ export const PljusakParser = {
                 windSpeed,
                 // pljusak.com reports no conditions; the render generates the text
                 condition: null,
-                measurementTime
+                measurementTime,
+                // Extra measurements, used for the generated condition text
+                elevation: parseNumberOrNull(entry[I.ELEVATION]),
+                tempTrend: parseNumberOrNull(entry[I.TEMP_TREND]),
+                tempChange24h: parseNumberOrNull(entry[I.TEMP_CHANGE_24H]),
+                tempMax: parseNumberOrNull(entry[I.TEMP_MAX]),
+                tempMin: parseNumberOrNull(entry[I.TEMP_MIN]),
+                gustMax: parseNumberOrNull(entry[I.GUST_MAX]),
+                uv: parseNumberOrNull(entry[I.UV]),
+                rain1h: parseNumberOrNull(entry[I.RAIN_1H]),
+                rain6h: parseNumberOrNull(entry[I.RAIN_6H]),
+                rainDay: parseNumberOrNull(entry[I.RAIN_DAY]),
             };
         }
 

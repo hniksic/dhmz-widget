@@ -65,6 +65,9 @@ function parseWeatherCode(code) {
     let intensity = null;
     let freezing = false;
     let hail = false;
+    let showers = false;
+    let mostly = false;
+    let rime = false;
 
     // Clear sky
     if (code === 0) {
@@ -73,6 +76,7 @@ function parseWeatherCode(code) {
     // Mainly clear
     else if (code === 1) {
         category = 'clear';
+        mostly = true;
     }
     // Partly cloudy
     else if (code === 2) {
@@ -85,6 +89,7 @@ function parseWeatherCode(code) {
     // Fog
     else if (code === 45 || code === 48) {
         category = 'fog';
+        rime = code === 48;
     }
     // Drizzle
     else if (code >= 51 && code <= 57) {
@@ -112,6 +117,7 @@ function parseWeatherCode(code) {
     // Rain showers
     else if (code >= 80 && code <= 82) {
         category = 'rain';
+        showers = true;
         if (code === 80) intensity = 'light';
         else if (code === 81) intensity = 'moderate';
         else intensity = 'heavy';
@@ -119,6 +125,7 @@ function parseWeatherCode(code) {
     // Snow showers
     else if (code === 85 || code === 86) {
         category = 'snow';
+        showers = true;
         intensity = code === 85 ? 'light' : 'heavy';
     }
     // Thunderstorm
@@ -127,7 +134,7 @@ function parseWeatherCode(code) {
         hail = code === 96 || code === 99;
     }
 
-    return { category, intensity, freezing, hail };
+    return { category, intensity, freezing, hail, showers, mostly, rime };
 }
 
 // =============================================================================
@@ -137,9 +144,13 @@ function parseWeatherCode(code) {
 /**
  * @typedef {Object} WeatherConditions
  * @property {'clear'|'partly_cloudy'|'cloudy'|'fog'|'drizzle'|'rain'|'snow'|'thunderstorm'|null} category
- * @property {'light'|'moderate'|'heavy'|null} intensity
+ * @property {'light'|'moderate'|'heavy'|null} intensity - Of drizzle, rain and snow;
+ *           null for the other categories
  * @property {boolean} freezing - True if freezing precipitation
  * @property {boolean} hail - True if hail
+ * @property {boolean} showers - True if the rain or snow falls in showers
+ * @property {boolean} mostly - True if the sky is mainly rather than fully clear
+ * @property {boolean} rime - True if the fog deposits rime
  */
 
 /**
