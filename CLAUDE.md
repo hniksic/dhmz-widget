@@ -45,10 +45,9 @@ Both sources:
 │   └── icon.svg, icon-*.png  # App icons
 ├── dist/                 # Build output (deployed to GitHub Pages)
 ├── proxy/                # HAProxy configuration for the self-hosted CORS proxy
-├── test/                 # Tests, all run in Node except one browser smoke check
+├── test/                 # Tests, all run in Node
 │   ├── app/              # App tests: the whole app in jsdom (harness.js, fixtures.js)
-│   ├── unit/             # Tests of single modules (pljusak parser, service worker)
-│   └── baseline.spec.js  # Playwright smoke check, run on demand (uses helpers.js)
+│   └── unit/             # Tests of single modules (pljusak parser, service worker)
 ├── build.js              # esbuild bundler script
 └── package.json          # npm scripts and dependencies
 ```
@@ -75,11 +74,10 @@ Neither vrijeme.hr nor pljusak.com send CORS headers, so browser fetch is blocke
 ## Testing
 
 ```bash
-source ~/.nvm/nvm.sh && npm test                   # all Node tests, about 2.5 seconds
-source ~/.nvm/nvm.sh && npm run test:browser       # browser smoke check, on demand
+source ~/.nvm/nvm.sh && npm test                   # all tests, about 2.5 seconds
 ```
 
-`npm test` is the suite to run after a change. It needs no build and no browser:
+`npm test` runs in Node and needs no build and no browser:
 
 - `test/app/` runs the whole app in jsdom. `test/app/harness.js` loads
   `public/index.html` with a bundle built in memory from `src/`, mocks `fetch`, and
@@ -87,15 +85,11 @@ source ~/.nvm/nvm.sh && npm run test:browser       # browser smoke check, on dem
   header comment describes how to write a test.
 - `test/unit/` tests single modules directly.
 
-`npm run test:browser` builds `dist/` and loads it over `file://` in Chromium
-(`test/baseline.spec.js`, network mocked by `test/helpers.js`). It only checks that the
-built app starts in a real browser and is not part of the per-change run.
-
 **The test suite must stay fast: a couple of seconds for the whole of `npm test`.** It
 runs on every change, so every added test slows down all later work.
 
-- New tests go into the Node suite. A browser test is acceptable only for something
-  that cannot be checked without a real browser.
+- Tests run in Node. There are no browser tests, and none should be added without
+  asking first.
 - No test may wait on real time: use the harness's virtual clock (`app.advance()`,
   `app.jump()`) and gates, never sleeps or real timeouts.
 - Add a test when it guards logic worth guarding, not for every small thing.
