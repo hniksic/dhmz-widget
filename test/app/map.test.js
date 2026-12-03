@@ -42,7 +42,7 @@ async function openMap() {
 /** Opens the map on pljusak data with the given stations, the first one selected. */
 async function openPljusakMap(stations) {
     const app = await startApp({
-        source: 'pljusak', location: stations[0].name,
+        source: 'pljusak', location: stations[0].name, init: layOut,
         handlers: { pljusak: pljusakHtml({ stations }) },
     });
     await app.click('#map-trigger');
@@ -117,7 +117,15 @@ function assertTapped(app, station) {
     const tapped = app.$$('.station-dot.tapped');
     assert.deepEqual(tapped.map(dot => dot.dataset.station), [station]);
     assert.ok(app.visible('#station-label'));
-    assert.equal(app.text('#station-label'), station);
+    assert.ok(app.text('#station-label').startsWith(station));
+}
+
+/** The text of the label that a tap on the station's dot shows. */
+async function tapLabel(app, station) {
+    await tap(app, dotCenter(app, station));
+    assertTapped(app, station);
+    // The gap between name and temperature is two no-break spaces
+    return app.text('#station-label').replaceAll('\u00a0', ' ');
 }
 
 // =============================================================================
@@ -264,5 +272,54 @@ describe('the user position and the closest station', () => {
             await tap(app, arrowCenter(app));
             assert.ok(!app.visible('#map-modal'));
             assert.equal(app.window.localStorage.getItem('selected-location'), 'Najbliža');
+        });
+});
+
+describe('station labels', () => {
+    test('a station shows its name and temperature', async () => {
+        const app = await openMap();
+        assert.equal(await tapLabel(app, 'Split-Marjan'), 'Split-Marjan  14.1°');
+    });
+
+    test('a station with a rain halo adds the rain in the last hour', async () => {
+        const station = (name, lat, lon, temp, rain1h) => ({
+            ...PLJUSAK_STATIONS[0], name, lat, lon, temp, rain1h,
+        });
+        const app = await openPljusakMap([
+            station('Zagreb A', 45.80, 15.95, 8, 2),
+            station('Zagreb B', 45.85, 16.05, 8, 0.25),
+            // No halo: rain at a single station, and rain below freezing
+            station('Osijek', 45.55, 18.69, 8, 3),
+            station('Varaždin', 46.31, 16.33, -6.04, 24.6),
+        ]);
+        assert.equal(await tapLabel(app, 'Zagreb A'), 'Zagreb A  8.0° · 2.0 mm');
+        assert.equal(await tapLabel(app, 'Zagreb B'), 'Zagreb B  8.0° · 0.3 mm');
+        assert.equal(await tapLabel(app, 'Osijek'), 'Osijek  8.0°');
+        assert.equal(await tapLabel(app, 'Varaždin'), 'Varaždin  -6.0°');
+    });
+
+    test('the station nearest to the user position says so', async () => {
+        const app = await openMapWithPosition('Split, Žnjan');
+        assert.equal(await tapLabel(app, 'Zagreb, Trešnjevka'),
+            'Zagreb, Trešnjevka  5.6° · najbliža');
+        assert.equal(await tapLabel(app, 'Split, Žnjan'), 'Split, Žnjan  14.4°');
+    });
+
+    test('the desktop tooltip shows the same text, the ghost dot its name alone',
+        async () => {
+            const app = await startApp({
+                source: 'dhmz', location: 'Zagreb, Trešnjevka', init: layOut,
+                coords: { lat: 45.801, lon: 15.951 },
+            });
+            await app.click('#map-trigger');
+            const hover = async selector => {
+                app.$(selector).dispatchEvent(new app.window.MouseEvent('mouseenter',
+                    { clientX: 10, clientY: 10 }));
+                await app.settle();
+                return app.text('#map-tooltip').replaceAll('\u00a0', ' ');
+            };
+            assert.equal(await hover('.station-dot[data-station="Split-Marjan"]'),
+                'Split-Marjan  14.1°');
+            assert.equal(await hover('.station-dot.ghost'), 'Zagreb, Trešnjevka');
         });
 });

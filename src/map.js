@@ -150,6 +150,28 @@ const NEAREST_LINK_MIN_LENGTH = 0.88;
 /** Least distance (px) between a label or tooltip and the side of the map container. */
 const LABEL_MARGIN = 6;
 
+/** Smallest share of its usual font size to which a label is shrunk to fit. */
+const LABEL_MIN_FONT_SCALE = 0.75;
+
+/**
+ * Shrink the font of a label or tooltip, which stays on one line, as far as needed for
+ * its text to fit the width that style.css allows it (that of the map container, less
+ * LABEL_MARGIN on both sides), but not below LABEL_MIN_FONT_SCALE. A text still too long
+ * then is cut short with an ellipsis.
+ * @param {HTMLElement} el - The label, already holding its text and shown
+ */
+function fitLabel(el) {
+    el.style.fontSize = '';
+    const full = el.scrollWidth;
+    const room = el.clientWidth;
+    if (full <= room) return;
+    const style = getComputedStyle(el);
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const size = parseFloat(style.fontSize);
+    const scale = Math.max(LABEL_MIN_FONT_SCALE, (room - padding) / (full - padding));
+    el.style.fontSize = `${Math.floor(size * scale * 10) / 10}px`;
+}
+
 // =============================================================================
 // STATION MAP
 // =============================================================================
@@ -204,6 +226,8 @@ export const StationMap = {
     userCoords: null,
     /** Name of the station nearest to userCoords, null if either is unknown */
     nearestStation: null,
+    /** Names of the stations that show a rain halo */
+    rainStations: new Set(),
     /** Active pan/drag state (shared by mouse and touch) */
     drag: null,
     /** Active pinch-to-zoom state (touch only) */
@@ -510,7 +534,9 @@ export const StationMap = {
 
         // Add rain halos
         const haloRadius = this.rainHaloRadius();
+        this.rainStations = new Set();
         for (const { station, strength } of rainHalos(cachedStations, Date.now())) {
+            this.rainStations.add(station.name);
             const { x, y } = this.latLonToSvg(station.lat, station.lon);
             rainGroup.appendChild(createSvgElement('circle', {
                 class: 'rain-halo', cx: x, cy: y, r: haloRadius,
@@ -727,12 +753,26 @@ export const StationMap = {
 
     /**
      * Text of the tooltip and of the tap label for a station dot or the user position
-     * arrow.
+     * arrow. A station shows its name and temperature, then the rain in the last hour if
+     * it shows a rain halo, and "najbliža" if it is the station nearest to the user's
+     * position. A station missing from the current source (the ghost dot) shows its
+     * name alone.
      * @param {string} stationName - Station name, or NEAREST_LOCATION for the arrow
-     * @returns {string}
+     * @returns {string} e.g. "Rijeka, Kozala  9.1° · 1.4 mm · najbliža"
      */
     labelText(stationName) {
-        return stationName === NEAREST_LOCATION ? 'Moja lokacija' : stationName;
+        if (stationName === NEAREST_LOCATION) return 'Moja lokacija';
+        const station = cachedStations?.[stationName];
+        if (!station) return stationName;
+        // A gap of two no-break spaces sets the temperature apart from the name
+        const parts = [isFinite(station.temperature)
+            ? `${stationName}\u00a0\u00a0${station.temperature.toFixed(1)}°`
+            : stationName];
+        if (this.rainStations.has(stationName)) {
+            parts.push(`${station.rain1h.toFixed(1)} mm`);
+        }
+        if (stationName === this.nearestStation) parts.push('najbliža');
+        return parts.join(' · ');
     },
 
     /**
@@ -776,6 +816,7 @@ export const StationMap = {
 
         tooltip.textContent = this.labelText(stationName);
         tooltip.hidden = false;
+        fitLabel(tooltip);
         // Right of the cursor, but never past the right edge of the map container
         const maxLeft = container.clientWidth - tooltip.offsetWidth - LABEL_MARGIN;
         const left = Math.max(LABEL_MARGIN, Math.min(clientX - rect.left + 10, maxLeft));
@@ -826,6 +867,7 @@ export const StationMap = {
 
         label.textContent = this.labelText(stationName);
         label.hidden = false;
+        fitLabel(label);
 
         const height = label.offsetHeight;
         const link = document.querySelector('.nearest-link');

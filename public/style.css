@@ -422,6 +422,18 @@ body {
     }
 }
 
+/* The tooltip and the station label stay on one line within the map container, less
+   LABEL_MARGIN in map.js on both sides; fitLabel() there shrinks the font of a long
+   one */
+.map-tooltip,
+.station-label {
+    max-width: calc(100% - 12px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
 .map-tooltip {
     position: absolute;
     background: var(--tooltip-bg);
@@ -429,8 +441,6 @@ body {
     padding: 6px 10px;
     border-radius: 6px;
     font-size: 0.75rem;
-    pointer-events: none;
-    white-space: nowrap;
     z-index: 20;
 }
 
@@ -442,8 +452,6 @@ body {
     border-radius: 8px;
     font-size: 0.875rem;
     font-weight: 500;
-    pointer-events: none;
-    white-space: nowrap;
     z-index: 21;
     transform: translateX(-50%);
     box-shadow: 0 2px 8px var(--shadow-color);
