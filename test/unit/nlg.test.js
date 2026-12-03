@@ -74,7 +74,11 @@ const ALL_CONDITIONS = [
     conditions('thunderstorm', { hail: true }),
 ];
 
-test('every text is well formed, whatever the situation', () => {
+/**
+ * Calls `check(list, weather, where)` with the candidates for every kind of weather
+ * conditions, over a spread of temperatures, winds, times, places and measurements.
+ */
+function forEverySituation(check) {
     const temperatures = [-12, -3, 1, 6, 12, 18, 24, 31, 37];
     const winds = [
         {}, { windSpeed: 0 }, { windSpeed: 2, windDirection: 'W' },
@@ -85,47 +89,68 @@ test('every text is well formed, whatever the situation', () => {
         utc(1, 15, 2), utc(1, 15, 6, 30), utc(4, 10, 11), utc(7, 20, 13), utc(7, 20, 19),
         utc(10, 5, 16), utc(12, 24, 20),
     ];
-    // Measurements that bring every kind of fact into play
+    // Measurements that bring every kind of fact into play, and a quiet day with no
+    // change since yesterday
     const eventful = {
-        humidity: 96, tempChange24h: -7, tempTrend: -4, pressureTrend: -1.5, uv: 9,
-        gustMax: 23, rain1h: 6, rain6h: 14, rainDay: 31,
+        humidity: 96, tempChange24h: -7, tempTrend: -4, uv: 9, gustMax: 23, rain1h: 6,
+        rain6h: 14, rainDay: 31,
     };
+    const quiet = { humidity: 70, tempChange24h: 0.2, tempTrend: 0.1, rain1h: 0, rain6h: 0 };
 
     let situation = 0;
     for (const weather of ALL_CONDITIONS) {
         for (const temperature of temperatures) {
             for (const wind of winds) {
-                // Rotate through the times and places rather than multiplying by them.
+                // Rotate through the times, places and measurements rather than
+                // multiplying by them.
                 situation++;
                 const now = times[situation % times.length];
                 const place = situation % 2 ? ZAGREB : SENJ;
-                const extra = situation % 3 ? {} : {
-                    ...eventful, tempMin: temperature - 6, tempMax: temperature + 3,
+                const extra = [{}, quiet, eventful][situation % 3];
+                const station = {
+                    ...place, temperature, ...wind, ...extra,
+                    tempMin: temperature - 6, tempMax: temperature + 3,
                 };
-                const list = candidates(now, { ...place, temperature, ...wind, ...extra }, weather);
                 const where =
                     `${JSON.stringify(weather)} ${temperature} °C ${JSON.stringify(wind)}`;
-
-                assert.ok(list.length > 0, `no texts for ${where}`);
-                const total = list.reduce((sum, c) => sum + c.weight, 0);
-                assert.ok(Math.abs(total - 1) < 1e-9, `weights sum to ${total} for ${where}`);
-                for (const { text, weight } of list) {
-                    assert.ok(weight > 0, `"${text}" has weight ${weight}`);
-                    assert.ok(text.length <= MAX_LENGTH, `"${text}" is too long`);
-                    assert.match(text, /^[\p{Lu}\d-]/u, `"${text}" does not start in upper case`);
-                    assert.doesNotMatch(text, /undefined|null|NaN|[{}$]|\s\s|\s[,.]|^\s|\s$/,
-                        `"${text}" is malformed (${where})`);
-                }
+                check(candidates(now, station, weather), weather, where);
             }
         }
     }
+}
+
+test('every text is well formed, whatever the situation', () => {
+    forEverySituation((list, weather, where) => {
+        assert.ok(list.length > 0, `no texts for ${where}`);
+        const total = list.reduce((sum, c) => sum + c.weight, 0);
+        assert.ok(Math.abs(total - 1) < 1e-9, `weights sum to ${total} for ${where}`);
+        for (const { text, weight } of list) {
+            assert.ok(weight > 0, `"${text}" has weight ${weight}`);
+            assert.ok(text.length <= MAX_LENGTH, `"${text}" is too long`);
+            assert.match(text, /^[\p{Lu}\d-]/u, `"${text}" does not start in upper case`);
+            assert.doesNotMatch(text, /undefined|null|NaN|[{}$]|\s\s|\s[,.]|^\s|\s$/,
+                `"${text}" is malformed (${where})`);
+        }
+    });
 });
 
-test('precipitation and fog are mentioned in every text', () => {
+test('every text says what it is like outside', () => {
+    // With the weather conditions known, every text states them; without them, every
+    // text says how warm or cold it is. A fact is never a text of its own, and that
+    // nothing has changed since yesterday is not a fact.
+    forEverySituation((list, weather, where) => {
+        const required = weather ? 'primary' : 'temp';
+        for (const { text, tags } of list) {
+            assert.ok(tags.includes(required),
+                `"${text}" leaves out the ${required} (${where})`);
+            assert.doesNotMatch(text, /kao (i )?jučer|ni toplije ni hladnije/i);
+        }
+    });
+
+    // A gale, a cold snap and a temperature drop all compete for the few words.
     const now = utc(11, 10, 13);
     for (const weather of ALL_CONDITIONS) {
-        if (!weather || ['clear', 'partly_cloudy', 'cloudy'].includes(weather.category)) continue;
-        // A gale, a cold snap and a temperature drop all compete for the few words.
+        if (!weather) continue;
         const list = candidates(now, {
             ...SENJ, temperature: 2, windSpeed: 18, windDirection: 'NE', tempChange24h: -9,
             tempTrend: -4,
@@ -167,7 +192,9 @@ test('adjectives agree with the part of day', () => {
 
     const morning = texts(candidates(utc(12, 2, 8), station, conditions('clear')));
     assert.ok(morning.includes('Vedro i hladno jutro'));
-    assert.ok(morning.includes('Hladno zimsko jutro'));
+    assert.ok(morning.includes('Vedro zimsko jutro'));
+    const unknown = texts(candidates(utc(12, 2, 8), station, null));
+    assert.ok(unknown.includes('Hladno zimsko jutro'));
 
     const afternoon = texts(candidates(utc(12, 2, 12), station, conditions('cloudy')));
     assert.ok(afternoon.includes('Tmuran i hladan dan'));
@@ -210,62 +237,56 @@ test('frost is a matter of the air temperature, not of the wind chill', () => {
 // Facts from the measurements
 // =============================================================================
 
-test('measurements beyond temperature and wind find their way into the text', () => {
+test('measured events follow the conditions', () => {
     const now = utc(10, 20, 13);
     const base = { ...ZAGREB, temperature: 12, windSpeed: 1 };
     const has = (list, pattern) => share(list, c => pattern.test(c.text));
 
     const colder = candidates(now, { ...base, tempChange24h: -7 }, conditions('cloudy'));
-    assert.ok(has(colder, /hladnije nego jučer|zahladilo/i) > 0.1);
-    assert.ok(texts(colder).includes('Osjetno hladnije nego jučer'));
+    assert.ok(has(colder, /hladnije nego jučer|zahladilo/i) > 0.05);
+    assert.ok(texts(colder).includes('Oblačno, hladnije nego jučer'));
+    assert.ok(texts(colder).includes('Pretežno oblačno, zahladilo'));
+
+    // A small change since yesterday is no event.
+    const slight = candidates(now, { ...base, tempChange24h: -4 }, conditions('cloudy'));
+    assert.equal(has(slight, /jučer|zahladilo/i), 0);
 
     // The model says dry, the gauge says otherwise.
     const gauge = candidates(now, { ...base, rain1h: 2.2, rain6h: 2.2 }, conditions('cloudy'));
     assert.ok(has(gauge, /kiš/i) > 0.5);
 
     const after = candidates(now, { ...base, rain1h: 0, rain6h: 4 }, conditions('partly_cloudy'));
-    assert.ok(texts(after).includes('Kiša je prestala'));
     assert.ok(texts(after).includes('Djelomice sunčano nakon kiše'));
 
-    const morning = candidates(utc(1, 15, 7, 30), {
-        ...ZAGREB, temperature: -2, tempMin: -8.4, tempMax: -2, windSpeed: 0.5,
-    }, conditions('clear'));
-    assert.ok(texts(morning).includes(`Jutros bilo -8\u00a0°C`));
+    // Without the conditions, the event follows the temperature.
+    const unknown = candidates(now, { ...base, rain1h: 2.2, rain6h: 2.2 }, null);
+    assert.ok(has(unknown, /kiš/i) > 0.5);
+    assert.ok(texts(unknown).includes('Svježe nakon kiše'));
 
     // Without any of it there is nothing to say about yesterday or rain.
     const bare = candidates(now, base, conditions('cloudy'));
     assert.equal(has(bare, /jučer|kiš/i), 0);
 });
 
-test('the station is compared with the others', () => {
-    const now = utc(1, 15, 5);
-    const others = {};
-    for (let i = 0; i < 60; i++) {
-        // Spread over the map, all warmer than the station under test and far from it
-        others[`S${i}`] = {
-            name: `S${i}`, lat: 43 + i * 0.01, lon: 17 + i * 0.01, elevation: 100,
-            temperature: 2 + i * 0.1, windSpeed: 1, measurementTime: now,
-        };
-    }
-    const station = { ...ZAGREB, temperature: -9, windSpeed: 0.5 };
-    const coldest = candidates(now, station, conditions('clear'), others);
-    assert.ok(texts(coldest).includes('Najhladnije na karti'));
+test('rain is reported nearby only when two fresh stations confirm it', () => {
+    const now = utc(6, 15, 12);
+    const raining = (name, lat, lon) => ({
+        name, lat, lon, temperature: 18, rain1h: 1.2, measurementTime: now,
+    });
+    const station = { ...ZAGREB, temperature: 20, windSpeed: 1 };
+    const nearby = list => texts(list).some(text => /u okolici|u blizini/.test(text));
+
+    const two = { A: raining('A', 45.85, 15.90), B: raining('B', 45.75, 16.05) };
+    const confirmed = candidates(now, station, conditions('cloudy'), two);
+    assert.ok(texts(confirmed).includes('Oblačno, u okolici kiša'));
+
+    const one = { A: raining('A', 45.85, 15.90) };
+    assert.ok(!nearby(candidates(now, station, conditions('cloudy'), one)));
 
     // Stale neighbors do not count.
     const hourAndHalfAgo = new Date(now.getTime() - 90 * 60 * 1000);
-    for (const s of Object.values(others)) s.measurementTime = hourAndHalfAgo;
-    const alone = candidates(now, station, conditions('clear'), others);
-    assert.ok(!texts(alone).some(text => /na karti/.test(text)));
-
-    // Higher stations nearby that are warmer: a temperature inversion.
-    const hills = {
-        A: { name: 'A', lat: 45.90, lon: 15.95, elevation: 1000, temperature: -1,
-             measurementTime: now },
-        B: { name: 'B', lat: 45.88, lon: 15.97, elevation: 700, temperature: -3,
-             measurementTime: now },
-    };
-    const inversion = candidates(now, station, conditions('fog'), hills);
-    assert.ok(texts(inversion).includes('Magla, na brdima toplije'));
+    for (const s of Object.values(two)) s.measurementTime = hourAndHalfAgo;
+    assert.ok(!nearby(candidates(now, station, conditions('cloudy'), two)));
 });
 
 // =============================================================================
@@ -277,14 +298,14 @@ test('idioms stay a seasoning', () => {
     const cold = { ...ZAGREB, temperature: -4, windSpeed: 0.2, humidity: 85 };
     const hot = { ...ZAGREB, temperature: 34, windSpeed: 1, humidity: 40 };
     for (const [now, station, weather] of [
-        [utc(12, 20, 18), cold, conditions('clear')],
+        [utc(12, 20, 11), cold, conditions('clear')],
         [utc(12, 20, 12), cold, conditions('cloudy')],
         [utc(7, 20, 12), hot, conditions('clear')],
         [utc(7, 20, 12), hot, null],
     ]) {
         const list = candidates(now, station, weather);
         const quips = quipShare(list);
-        assert.ok(quips > 0.02 && quips < 0.2, `idioms take ${(quips * 100).toFixed(0)}%`);
+        assert.ok(quips > 0.02 && quips < 0.1, `idioms take ${(quips * 100).toFixed(0)}%`);
     }
 });
 
@@ -304,16 +325,16 @@ test('the same text rarely comes up twice in a row', () => {
         tempChange24h: -1.2, tempMin: 7, tempMax: 11, rain1h: 1.4, rain6h: 5, rainDay: 8,
     };
     const cases = [
-        ['clear winter night', utc(12, 2, 22), winter, conditions('clear'), 0.02],
-        ['clear winter morning', utc(12, 2, 8, 40), winter, conditions('clear'), 0.02],
+        ['clear winter night', utc(12, 2, 22), winter, conditions('clear'), 0.025],
+        ['clear winter morning', utc(12, 2, 8, 40), winter, conditions('clear'), 0.025],
         ['overcast winter afternoon', utc(12, 2, 13), winter, conditions('cloudy'), 0.02],
-        ['clear summer afternoon', utc(7, 15, 13), summer, conditions('clear'), 0.02],
+        ['clear summer afternoon', utc(7, 15, 13), summer, conditions('clear'), 0.03],
         ['partly cloudy summer evening', utc(7, 15, 18), summer, conditions('partly_cloudy'),
-            0.025],
+            0.04],
         ['autumn rain', utc(10, 20, 17), autumn, conditions('rain', { intensity: 'moderate' }),
             0.03],
         ['fog', utc(11, 20, 7), { ...autumn, rain1h: 0, rain6h: 0, rainDay: 0 },
-            conditions('fog'), 0.03],
+            conditions('fog'), 0.035],
         ['no weather conditions', utc(12, 2, 13), winter, null, 0.03],
     ];
     for (const [label, now, station, weather, limit] of cases) {

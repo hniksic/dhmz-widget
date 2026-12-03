@@ -12,21 +12,26 @@
  * - wind: strength by the Beaufort scale and, where direction and region allow, the
  *   local name of the wind (bura, jugo, maestral...)
  * - time: part of the day and season, from the clock and the position of the sun
- * - facts: things worth a remark of their own, such as the change since yesterday, a
- *   fast temperature or pressure trend, measured rain, the day's extremes, or how the
- *   station compares to its neighbors
+ * - facts: events that say something about the weather now, such as rain measured in
+ *   the last hours, a large change since yesterday, a fast temperature trend or strong
+ *   gusts. A fact is only ever a tail after the conditions ("Vedro, hladnije nego
+ *   jučer"), or after the temperature when the conditions are unknown.
  *
- * weatherDescriptionCandidates() combines the facets into groups of complete texts: the
- * primary alone, the primary with temperature, the primary with wind, adjectives with
- * the part of day, single facts, and idioms. Each group has a weight that grows with how
- * remarkable its facets are, shared equally among its texts up to a cap per text. A facet
- * that should not go unmentioned (a strong wind, say) has an urgency, which scales down
- * the texts that leave it out. generateWeatherDescription() draws one text by weight.
+ * Every text says what it is like outside. When the weather conditions are known, every
+ * text states the primary, and the other facets are added to it: the primary alone, with
+ * temperature, with wind, with the part of day, or followed by a fact. Without weather
+ * conditions there is no primary, and every text says how warm or cold it is instead,
+ * alone or with wind, the part of day or a fact. Idioms are offered only where they
+ * themselves state what the text must ("Zubato sunce": sunny and cold), and stay rare.
  *
- * Variety comes from the number of texts that fit a situation, typically one to two
- * hundred, none of them likely: nothing is remembered between calls.
+ * weatherDescriptionCandidates() combines the facets into groups of complete texts. Each
+ * group has a weight that grows with how remarkable its facets are, shared equally among
+ * its texts up to a cap per text. A facet that should not go unmentioned (a strong wind,
+ * say) has an urgency, which scales down the texts that leave it out.
+ * generateWeatherDescription() draws one text by weight.
  *
- * With precipitation or fog as the primary, every text mentions it.
+ * Variety comes from the number of texts that fit a situation, typically a few dozen to
+ * over a hundred, none of them likely: nothing is remembered between calls.
  *
  * Grammar: adjectives are stored in the three nominative genders and agree with the noun
  * they are attached to; the neuter form doubles as the adverb ("hladno"). Wind names
@@ -43,16 +48,10 @@
 export const MAX_LENGTH = 30;
 
 /**
- * Neighbors, ranks and the rain shown on the map only consider measurements at most this
- * old (ms).
+ * Rain nearby and the rain shown on the map only consider measurements at most this old
+ * (ms).
  */
 const FRESH_MS = 60 * 60 * 1000;
-
-/** Radius within which other stations count as the surroundings (km). */
-const AROUND_KM = 30;
-
-/** Fewest fresh stations for a claim about the whole map. */
-const RANK_MIN_STATIONS = 50;
 
 /**
  * Base weights of the candidate groups. Only their ratios matter. Fact weights are set
@@ -64,18 +63,17 @@ const WEIGHT = {
     primaryWind: 1.6,    // "Vedro uz buru"; multiplied by the wind's salience
     triple: 0.5,         // "Vedro, hladno i vjetrovito"; multiplied by wind salience
     time: 2.2,           // "Vedra i hladna noć"
-    tempAlone: 0.5,      // "Ispod nule"
-    windAlone: 0.5,      // "Puše bura"; multiplied by the wind's salience
-    windTemp: 0.4,       // "Hladno uz buru"; multiplied by the wind's salience
-    factPair: 0.8,       // "Vedro, hladnije nego jučer", relative to the fact alone
+    factTail: 0.8,       // "Vedro, hladnije nego jučer", relative to the fact's weight
     quips: 1.0,          // all idioms together
     quipEach: 0.2,       // but no single idiom more than this
     // No single text gets more than this, however few texts share its group's weight.
     textCap: 0.22,
-    // Without weather conditions there is no primary, and these carry the text.
-    tempAloneNoPrimary: 3.0,
-    timeNoPrimary: 3.0,
-    windNoPrimary: 2.5,  // multiplies windAlone and windTemp
+    // Without weather conditions there is no primary, and the temperature carries the
+    // text.
+    tempAlone: 3.0,      // "Ispod nule"
+    tempTime: 3.0,       // "Hladno jutro"
+    windTemp: 1.0,       // "Hladno uz buru"; multiplied by the wind's salience
+    windTempTime: 0.33,  // "Vjetrovito i hladno jutro"; multiplied by the wind's salience
 };
 
 const NBSP = '\u00a0';
@@ -91,12 +89,6 @@ const millimeters = n => `${Math.round(n)}${NBSP}mm`;
 /** Returns the number if it is finite and within [min, max], otherwise null. */
 function inRange(value, min, max) {
     return typeof value === 'number' && value >= min && value <= max ? value : null;
-}
-
-function median(values) {
-    const sorted = [...values].sort((a, b) => a - b);
-    const mid = sorted.length >> 1;
-    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 // =============================================================================
@@ -401,56 +393,15 @@ export function reportsRain(station) {
 }
 
 /**
- * Compares the station with the other stations: with those around it at a similar,
- * higher and lower elevation, and with all of them by rank.
- *
- * @returns {{similarDiff: number|null, higherDiff: number|null, lowerDiff: number|null,
- *            rainNearby: boolean, coldRank: number|null, warmRank: number|null,
- *            windRank: number|null}} The diffs are in °C: this station minus the median
- *          of the similar ones, the median of the higher ones minus this station, and
- *          this station minus the median of the lower ones. Ranks are 0 for the most
- *          extreme station on the map.
+ * Whether at least two other stations within RAIN_CONFIRM_KM report rain, by fresh
+ * measurements.
  */
-function surroundings(station, stations, nowMs) {
-    const result = {
-        similarDiff: null, higherDiff: null, lowerDiff: null, rainNearby: false,
-        coldRank: null, warmRank: null, windRank: null,
-    };
-    if (!stations || !isFresh(station, nowMs)) return result;
-
-    const others = Object.values(stations).filter(s =>
-        s.name !== station.name && isFresh(s, nowMs) && Number.isFinite(s.temperature));
-
-    if (others.length >= RANK_MIN_STATIONS) {
-        const t = station.temperature;
-        result.coldRank = others.filter(s => s.temperature < t).length;
-        result.warmRank = others.filter(s => s.temperature > t).length;
-        if (typeof station.windSpeed === 'number') {
-            result.windRank = others.filter(s => s.windSpeed > station.windSpeed).length;
-        }
-    }
-
-    const near = [];
-    for (const s of others) {
-        const km = nearbyDistance(station.lat, station.lon, s.lat, s.lon);
-        if (km <= AROUND_KM) near.push({ s, km });
-    }
-    result.rainNearby = near.filter(({ s, km }) =>
-        km <= RAIN_CONFIRM_KM && reportsRain(s)).length >= 2;
-
-    const elevation = station.elevation;
-    if (typeof elevation === 'number') {
-        const temps = keep => near
-            .filter(({ s }) => typeof s.elevation === 'number' && keep(s.elevation - elevation))
-            .map(({ s }) => s.temperature);
-        const similar = temps(d => Math.abs(d) <= 150);
-        const higher = temps(d => d >= 250);
-        const lower = temps(d => d <= -250);
-        if (similar.length >= 4) result.similarDiff = station.temperature - median(similar);
-        if (higher.length >= 2) result.higherDiff = median(higher) - station.temperature;
-        if (lower.length >= 3) result.lowerDiff = station.temperature - median(lower);
-    }
-    return result;
+function rainNearby(station, stations, nowMs) {
+    if (!stations || !isFresh(station, nowMs)) return false;
+    const raining = Object.values(stations).filter(s =>
+        s.name !== station.name && isFresh(s, nowMs) && reportsRain(s)
+        && nearbyDistance(station.lat, station.lon, s.lat, s.lon) <= RAIN_CONFIRM_KM);
+    return raining.length >= 2;
 }
 
 /**
@@ -518,7 +469,6 @@ function buildContext({ station, weather = null, stations = null, now = new Date
 
         change24: inRange(station.tempChange24h, -40, 40),
         trend: inRange(station.tempTrend, -15, 15),
-        pressureTrend: inRange(station.pressureTrend, -6, 6),
         tMin: extremesValid ? tMin : null,
         tMax: extremesValid ? tMax : null,
         gustMax: inRange(station.gustMax, 0, 75),
@@ -526,7 +476,7 @@ function buildContext({ station, weather = null, stations = null, now = new Date
         rain1h: gaugeReliable ? inRange(station.rain1h, 0, 200) : null,
         rain6h: gaugeReliable ? inRange(station.rain6h, 0, 500) : null,
         rainDay: gaugeReliable ? inRange(station.rainDay, 0, 800) : null,
-        around: surroundings(station, stations, now.getTime()),
+        rainNearby: rainNearby(station, stations, now.getTime()),
     };
 }
 
@@ -782,7 +732,9 @@ function temperatureFacet(ctx) {
     if (t >= 34) advs.push('vrlo vruće');
     if (t >= 22 && t <= 27 && !ctx.wet) advs.push('ugodno toplo');
 
-    const alone = advs.flatMap(a => [a, `${a} je`, `vani je ${a}`, `${a} vrijeme`]);
+    // "Hladno je", but not "ugodno toplo je": the verb follows the first word.
+    const alone = advs.flatMap(a =>
+        [a, ...(a.includes(' ') ? [] : [`${a} je`]), `vani je ${a}`, `${a} vrijeme`]);
     if (t <= -8) alone.push('Debeli minus', 'Jak mraz');
     if (t <= -4) alone.push('Mraz steže');
     if (t < 0) alone.push('Ispod nule', 'U minusu', 'Temperatura ispod nule');
@@ -844,9 +796,9 @@ const WIND_URGENCY = [0, 0, 0, 0, 0.3, 0.6, 0.85, 0.9];
 const MAX_URGENCY = 0.9;
 
 /**
- * @returns {{beaufort: number, local: Noun|null, alone: string[], uz: string[],
- *            verbs: string[], nouns: string[], advs: string[], adjs: Adj[],
- *            salience: number, urgency: number}|null} null if the wind is not measured.
+ * @returns {{beaufort: number, local: Noun|null, uz: string[], verbs: string[],
+ *            nouns: string[], advs: string[], adjs: Adj[], salience: number,
+ *            urgency: number}|null} null if the wind is not measured.
  *          `uz` holds "uz buru" continuations, `verbs` clauses that follow a comma
  *          ("puše bura", "bez vjetra") and `nouns` noun phrases for "sunce i bura".
  */
@@ -854,13 +806,12 @@ function windFacet(ctx) {
     if (ctx.wind === null) return null;
     const b = ctx.beaufort;
     const facet = {
-        beaufort: b, local: null, alone: [], uz: [], verbs: [], nouns: [], advs: [], adjs: [],
+        beaufort: b, local: null, uz: [], verbs: [], nouns: [], advs: [], adjs: [],
         salience: WIND_SALIENCE[Math.min(b, WIND_SALIENCE.length - 1)],
         urgency: WIND_URGENCY[Math.min(b, WIND_URGENCY.length - 1)],
     };
 
     if (b === 0) {
-        facet.alone.push('Mirno', 'Bez vjetra', 'Bez daška vjetra', 'Tišina');
         facet.advs.push('mirno');
         facet.verbs.push('bez vjetra');
         facet.adjs.push(ADJ.miran);
@@ -875,15 +826,9 @@ function windFacet(ctx) {
     facet.local = local;
     if (b <= 2 && !local) {
         const breeze = b === 1 ? LAHOR : POVJETARAC;
-        facet.alone.push(breeze.nom);
         facet.uz.push(`uz ${breeze.acc}`);
         facet.nouns.push(breeze.nom);
-        if (b === 1) {
-            facet.alone.push('Gotovo bez vjetra', 'Tek lahor');
-        } else {
-            facet.alone.push('Lagani povjetarac', 'Pirka povjetarac');
-            facet.verbs.push('pirka povjetarac');
-        }
+        if (b === 2) facet.verbs.push('pirka povjetarac');
         return facet;
     }
 
@@ -904,13 +849,11 @@ function windFacet(ctx) {
     for (const name of names) {
         const phrase = `${strength[name.g]} ${name.nom}`;
         const accusative = name.g === 'f' ? feminineAccusative(strength) : strength[name.g];
-        facet.alone.push(phrase, `Puše ${phrase}`);
         facet.uz.push(`uz ${accusative} ${name.acc}`);
         facet.verbs.push(`puše ${phrase}`);
         facet.nouns.push(phrase);
     }
     if (local) {
-        facet.alone.push(local.nom, `Puše ${local.nom}`);
         facet.uz.push(`uz ${local.acc}`);
         facet.verbs.push(`puše ${local.nom}`);
         facet.nouns.push(local.nom);
@@ -918,12 +861,10 @@ function windFacet(ctx) {
         facet.urgency = Math.min(MAX_URGENCY, facet.urgency + 0.15);
     }
     if (b >= 4) {
-        facet.alone.push('Vjetrovito');
         facet.advs.push('vjetrovito');
         facet.adjs.push(ADJ.vjetrovit);
     }
     if (b >= 6) {
-        facet.alone.push('Vrlo vjetrovito');
         facet.advs.push('vrlo vjetrovito');
     }
     return facet;
@@ -938,15 +879,11 @@ function windWithTemperature(ctx, wind, temp) {
     }
     const b = wind.beaufort;
     if (wind.local === LOCAL_WIND.bura && ctx.t <= 3) texts.push('Ledena bura');
-    if (wind.local === LOCAL_WIND.maestral) texts.push('Maestral hladi', 'Osvježava maestral');
     if (b >= 4 && ctx.feel <= 6) texts.push('Hladan vjetar');
     if (b >= 4 && ctx.feel <= -3) texts.push('Leden vjetar', 'Vjetar ledi lice');
     if (wind.local !== LOCAL_WIND.maestral) {
         if (b >= 3 && ctx.t >= 26 && ctx.t < 32) texts.push('Topao vjetar');
         if (b >= 3 && ctx.t >= 32) texts.push('Vruć vjetar');
-    }
-    if (b >= 2 && b <= 3 && ctx.t >= 24 && ctx.isDay && !wind.local) {
-        texts.push('Povjetarac osvježava');
     }
     return texts;
 }
@@ -1005,45 +942,36 @@ function timeForms(ctx, primary, temp, wind) {
 
 /**
  * @typedef {Object} Fact
- * @property {number} weight - Weight of the group of its `alone` texts
+ * @property {number} weight - Weight of the group of texts that end in it
  * @property {string[]} tags - Facets it mentions
- * @property {string[]} alone - Complete texts: "Hladnije nego jučer"
- * @property {string[]} tails - Continuations of a primary head, with their separator:
- *           ", hladnije nego jučer", " nakon kiše"
+ * @property {string[]} tails - Continuations of a head that states the conditions or the
+ *           temperature, with their separator: ", hladnije nego jučer", " nakon kiše"
  * @property {number} [urgency] - See the module comment; applies to its first tag
  */
 
-/** @returns {Fact[]} */
+/**
+ * Events that tell something about the weather now. What it was like earlier in the day,
+ * how the station compares to others, a forecast-like hint such as the pressure trend,
+ * or that nothing has changed, are not facts: they do not say what it is like outside.
+ * @returns {Fact[]}
+ */
 function collectFacts(ctx, wind) {
     const facts = [];
-    const fact = (weight, tags, alone, tails = [], urgency = 0) =>
-        facts.push({ weight, tags, alone, tails, urgency });
+    const fact = (weight, tags, tails, urgency = 0) =>
+        facts.push({ weight, tags, tails, urgency });
 
-    // Change since the same time yesterday
+    // A large change since the same time yesterday
     const change = ctx.change24;
-    if (change !== null) {
+    if (change !== null && Math.abs(change) >= 6) {
         const size = Math.abs(change);
-        const by = degrees(size);
         const word = change < 0 ? 'hladnije' : 'toplije';
         const verb = change < 0 ? 'zahladilo' : 'zatoplilo';
         if (size >= 9) {
-            fact(3, ['change'],
-                [`Znatno ${word} nego jučer`, `Puno ${word} nego jučer`,
-                 `${by} ${word} nego jučer`, `Od jučer ${verb} za ${by}`],
-                [`, znatno ${word} nego jučer`, `, ${by} ${word} nego jučer`]);
-        } else if (size >= 6) {
+            fact(3, ['change'], [`, znatno ${word} nego jučer`,
+                `, ${degrees(size)} ${word} nego jučer`, `, jako ${verb}`, `, ${verb}`]);
+        } else {
             fact(2, ['change'],
-                [`Osjetno ${word} nego jučer`, `${by} ${word} nego jučer`,
-                 `${verb} od jučer`, `Od jučer ${verb} za ${by}`],
-                [`, osjetno ${word} nego jučer`, `, ${word} nego jučer`]);
-        } else if (size >= 3) {
-            fact(1, ['change'],
-                [`${word} nego jučer`, `Nešto ${word} nego jučer`, `${by} ${word} nego jučer`],
-                [`, ${word} nego jučer`, `, nešto ${word} nego jučer`]);
-        } else if (size < 0.8) {
-            fact(0.35, ['change'],
-                ['Temperatura kao jučer', 'Temperatura kao i jučer', 'Ni toplije ni hladnije'],
-                [', temperatura kao jučer']);
+                [`, osjetno ${word} nego jučer`, `, ${word} nego jučer`, `, ${verb}`]);
         }
     }
 
@@ -1051,167 +979,58 @@ function collectFacts(ctx, wind) {
     // degrees an hour on any clear day, so the limits depend on the sun.
     const trend = ctx.trend;
     if (trend !== null) {
-        const by = degrees(Math.abs(trend));
         if (trend <= (ctx.sunHigh ? -2 : -3.5)) {
-            fact(2.5, ['trend'],
-                ['Temperatura naglo pada', 'Naglo zahlađuje', 'Brzo zahlađuje',
-                 `${by} manje u sat vremena`],
-                [', naglo zahlađuje', ', temperatura naglo pada']);
+            fact(2.5, ['trend'], [', naglo zahlađuje', ', temperatura naglo pada']);
         } else if (trend >= (ctx.isDay ? 5 : 2)) {
-            fact(2.5, ['trend'],
-                ['Temperatura naglo raste', 'Naglo zatopljuje', 'Brzo zatopljuje',
-                 `${by} više u sat vremena`],
-                [', naglo zatopljuje', ', temperatura naglo raste']);
+            fact(2.5, ['trend'], [', naglo zatopljuje', ', temperatura naglo raste']);
         }
     }
 
-    // Fast pressure change, in hPa per hour
-    if (ctx.pressureTrend !== null && ctx.pressureTrend <= -1) {
-        fact(1.5, ['pressure'],
-            ['Tlak naglo pada', 'Barometar naglo pada', 'Tlak pada, nešto se sprema'],
-            [', tlak naglo pada']);
-    } else if (ctx.pressureTrend !== null && ctx.pressureTrend >= 1) {
-        fact(1.5, ['pressure'], ['Tlak naglo raste', 'Barometar raste'], [', tlak raste']);
-    }
-
-    // The day's extremes
-    if (ctx.tMin !== null) {
-        const { t, tMin, tMax, hour } = ctx;
-        if (hour >= 6 && hour <= 10) {
-            const low = degrees(tMin);
-            if (tMin <= -1 && t - tMin >= 2) {
-                const alone = [`Jutros bilo ${low}`, `Jutros ${low}`, `Jutarnji minimum ${low}`];
-                if (t > 0) alone.push('Jutros mraz');
-                fact(1.2, ['extreme'], alone, [`, jutros bilo ${low}`]);
-            } else if (t - tMin >= 6) {
-                fact(0.8, ['extreme'],
-                    [`Jutros bilo ${low}`, `Od jutros toplije za ${degrees(t - tMin)}`],
-                    [`, jutros bilo ${low}`]);
-            }
-            if (hour <= 9 && tMin >= 20) {
-                fact(1.5, ['extreme'], ['Za nama tropska noć', 'Noć bez osvježenja']);
-            }
-        }
-        if (hour >= 13 && hour <= 17 && ctx.isDay && t >= tMax - 0.3 && tMax - tMin >= 4) {
-            fact(0.6, ['extreme'], ['Najtopliji dio dana'], [', najtopliji dio dana']);
-        }
-        if (hour >= 17 && tMax - t >= 4) {
-            const high = degrees(tMax);
-            fact(0.8, ['extreme'],
-                [`Danas bilo do ${high}`, `Dnevni maksimum ${high}`],
-                [`, danas bilo do ${high}`]);
-        }
-        if (hour >= 14 && tMax < 0) {
-            fact(1.5, ['extreme', 'temp'],
-                ['Cijeli dan u minusu', 'Dan bez plusa', 'Danas bez plusa'],
-                [', cijeli dan u minusu']);
-        }
+    // A day that has stayed below zero
+    if (ctx.tMax !== null && ctx.hour >= 14 && ctx.tMax < 0) {
+        fact(1.5, ['extreme', 'temp'], [', cijeli dan u minusu']);
     }
 
     // Rain measured by the station's gauge and by those around it
     const { rain1h, rain6h, rainDay } = ctx;
     if (ctx.precip === 'rain' || ctx.precip === 'drizzle' || ctx.precip === 'thunderstorm') {
         if (rain1h >= 5) {
-            fact(1.5, ['rain'], [], [`, ${millimeters(rain1h)} u sat vremena`]);
+            fact(1.5, ['rain'], [`, ${millimeters(rain1h)} u sat vremena`]);
         }
         if (rainDay >= 10) {
-            fact(1.0, ['rain'], [], [`, danas već ${millimeters(rainDay)}`]);
+            fact(1.0, ['rain'], [`, danas već ${millimeters(rainDay)}`]);
         }
     } else if (!ctx.precip) {
         if (rain1h >= 0.2) {
-            const alone = ['Nedavno je kišilo', 'Kišomjer bilježi kišu',
-                           'Kiša u zadnjih sat vremena', 'Mokro nakon kiše'];
-            if (rain1h >= 1) alone.push(`${millimeters(rain1h)} kiše u sat vremena`);
-            fact(rain1h >= 1 ? 3 : 2, ['rain'], alone,
-                [' nakon kiše', ', nedavno je kišilo'], rain1h >= 1 ? 0.75 : 0.3);
+            fact(rain1h >= 1 ? 3 : 2, ['rain'], [' nakon kiše', ', nedavno je kišilo'],
+                rain1h >= 1 ? 0.75 : 0.3);
         } else if (rain1h === 0 && rain6h >= 0.5) {
-            fact(1.5, ['rain'],
-                ['Kiša je prestala', 'Kiša je stala', 'Nakon kiše', 'Mokro nakon kiše'],
-                [' nakon kiše']);
-        } else if (rainDay >= 10) {
-            fact(0.8, ['rain'],
-                [`Danas palo ${millimeters(rainDay)} kiše`],
-                [`, danas palo ${millimeters(rainDay)}`]);
+            fact(1.5, ['rain'], [' nakon kiše']);
         }
-        if (ctx.around.rainNearby && !(rain1h > 0)) {
-            fact(1.5, ['rain'],
-                ['Kiša u okolici', 'U okolici kiši', 'Kiša u blizini', 'U blizini pada kiša'],
-                [', u okolici kiša', ', u blizini kiši']);
+        if (ctx.rainNearby && !(rain1h > 0)) {
+            fact(1.5, ['rain'], [', u okolici kiša', ', u blizini kiši']);
         }
     }
 
-    // Strongest gust of the day
-    if (ctx.gustMax !== null && ctx.gustMax >= 14) {
+    // Strong gusts, while the wind is still blowing
+    if (ctx.gustMax !== null && ctx.gustMax >= 14 && wind !== null && wind.beaufort >= 4) {
         const speed = `${Math.round(ctx.gustMax)}${NBSP}m/s`;
-        const windy = wind !== null && wind.beaufort >= 4;
-        fact(ctx.gustMax >= 20 ? 1.8 : 1.0, ['wind'],
-            [`Danas udari do ${speed}`, `Najjači udar danas ${speed}`],
-            windy ? [`, udari do ${speed}`] : []);
+        fact(ctx.gustMax >= 20 ? 1.8 : 1.0, ['wind'], [`, udari do ${speed}`]);
     }
 
-    // UV index
-    if (ctx.uv !== null && ctx.uv >= 6 && ctx.isDay) {
-        const index = Math.round(ctx.uv);
-        const alone = [`UV indeks ${index}`];
-        if (index >= 8) {
-            alone.push('Jako UV zračenje', `Visok UV indeks: ${index}`,
-                'Krema za sunčanje obavezna');
-        }
-        fact(index >= 8 ? 1.2 : 0.6, ['uv'], alone, [`, UV indeks ${index}`]);
+    // Strong sunshine, where the sky lets it through
+    if (ctx.uv !== null && ctx.uv >= 8 && ctx.isDay && !ctx.wet && ctx.sky !== 'cloudy') {
+        fact(1.2, ['uv'], [`, UV indeks ${Math.round(ctx.uv)}`]);
     }
 
     // Humidity
     const still = wind === null || wind.beaufort <= 2;
     if (ctx.humidity !== null && !ctx.wet) {
-        if (ctx.humidity >= 93 && still && ctx.feel <= 8) {
-            fact(0.6, ['humidity', 'temp'],
-                ['Vlažno i hladno', 'Hladno i vlažno', 'Vlaga se uvlači u kosti'],
-                [' i vlažno']);
-        } else if (ctx.humidity >= 93 && still && ctx.t < 24) {
-            fact(0.4, ['humidity'], ['Vlažno', 'Velika vlaga u zraku'], [' i vlažno']);
+        if (ctx.humidity >= 93 && still && ctx.t < 24) {
+            fact(0.5, ['humidity'], [' i vlažno']);
         } else if (ctx.humidity <= 30 && ctx.humidity >= 12 && ctx.t >= 12) {
-            fact(0.5, ['humidity'], ['Suh zrak', 'Zrak je suh'], [', suh zrak']);
+            fact(0.5, ['humidity'], [', suh zrak']);
         }
-    }
-
-    // Comparison with the surroundings
-    const around = ctx.around;
-    if (around.similarDiff !== null && Math.abs(around.similarDiff) >= 3) {
-        const word = around.similarDiff < 0 ? 'hladnije' : 'toplije';
-        fact(1.0, ['around'],
-            [`${word} nego u okolici`, `${word} nego kod susjeda`,
-             `${degrees(Math.abs(around.similarDiff))} ${word} nego u okolici`],
-            [`, ${word} nego u okolici`]);
-    }
-    if (around.higherDiff !== null && around.higherDiff >= 1.5) {
-        fact(1.3, ['around'],
-            ['Na brdima toplije', 'Gore na brdima toplije', 'Inverzija: gore je toplije',
-             'Temperaturna inverzija'],
-            [', na brdima toplije']);
-    }
-    if (around.lowerDiff !== null && around.lowerDiff >= 1.5) {
-        fact(1.3, ['around'],
-            ['Toplije nego u nizini', 'Dolje u nizini hladnije', 'Iznad inverzije'],
-            [', u nizini hladnije']);
-    }
-
-    // Rank on the whole map
-    if (around.coldRank === 0) {
-        fact(2.2, ['rank', 'temp'],
-            ['Najhladnije na karti', 'Nigdje nije hladnije', 'Najhladnija postaja na karti'],
-            [', najhladnije na karti']);
-    } else if (around.coldRank !== null && around.coldRank <= 2) {
-        fact(1.3, ['rank', 'temp'], ['Među najhladnijima na karti']);
-    }
-    if (around.warmRank === 0) {
-        fact(2.2, ['rank', 'temp'],
-            ['Najtoplije na karti', 'Nigdje nije toplije', 'Najtoplija postaja na karti'],
-            [', najtoplije na karti']);
-    } else if (around.warmRank !== null && around.warmRank <= 2) {
-        fact(1.3, ['rank', 'temp'], ['Među najtoplijima na karti']);
-    }
-    if (around.windRank === 0 && ctx.wind >= 6) {
-        fact(2.2, ['rank', 'wind'], ['Najvjetrovitije na karti', 'Nigdje ne puše jače']);
     }
 
     return facts;
@@ -1222,53 +1041,27 @@ function collectFacts(ctx, wind) {
 // =============================================================================
 
 /**
- * Colloquial texts, each with the facets it mentions and the condition under which it
+ * Colloquial texts, each with the facets it states and the condition under which it
  * fits. `c` is the context, `b` the Beaufort force (0 if the wind is not measured) and
- * `w` the wind facet (possibly null). With precipitation or fog, only idioms tagged
- * 'primary' are used, as all of those mention it.
+ * `w` the wind facet (possibly null). An idiom is used only if it states what every text
+ * must: the primary when the weather conditions are known, the temperature otherwise.
+ * Idioms that give advice or name an activity ("Vrijeme za jaknu") do not describe the
+ * weather and have no place here.
  */
 const QUIPS = [
     // Cold
     ['Zubato sunce', ['primary', 'temp'], c => c.sky === 'clear' && c.isDay && c.t <= 4],
     ['Ciča zima', ['temp'], c => c.t <= -7],
     ['Ljuta zima', ['temp'], c => c.t <= -5 && (c.month >= 11 || c.month <= 3)],
-    ['Zima, zima, e pa što je', ['temp'], c => c.t <= 1 && (c.month === 12 || c.month <= 2)],
     ['Štipa za obraze', ['temp'], c => c.feel <= -3],
-    ['Šal i kapa obavezni', ['temp'], c => c.feel <= -2],
-    ['Rukavice nisu naodmet', ['temp'], c => c.feel <= 1 && c.feel > -6],
-    ['Vrijeme za debelu jaknu', ['temp'], c => c.feel <= 3 && c.feel > -8],
-    ['Vrijeme za jaknu', ['temp'], c => c.feel > 3 && c.feel <= 10],
-    ['Ne bez jakne', ['temp'], c => c.feel > 3 && c.feel <= 10],
-    ['Vesta nije naodmet', ['temp'], c => c.feel > 10 && c.feel <= 16],
-    ['Vrijeme za dugi rukav', ['temp'], c => c.feel > 10 && c.feel <= 17],
-    ['Vrijeme za kratke rukave', ['temp'], c => c.t >= 23 && c.t < 30],
-    ['Za pod dekicu', ['temp'], c => c.feel <= 6 && (!c.isDay || c.sky === 'cloudy')],
-    ['Vrijeme za čaj', ['temp'], c => c.feel <= 8 && c.sky === 'cloudy'],
-    ['Vrijeme za kuhano vino', ['temp', 'time'],
-        c => c.month === 12 && c.hour >= 16 && c.hour < 23 && c.t <= 6],
-    ['Miriše na snijeg', ['primary', 'temp'],
-        c => c.sky === 'cloudy' && c.t >= -2 && c.t <= 2 && (c.month >= 11 || c.month <= 2)],
 
     // Mild
-    ['Kao naručeno', ['primary', 'temp'],
-        c => c.t >= 19 && c.t <= 26 && c.isDay && c.sky !== 'cloudy' && c.sky],
-    ['Dan za poželjeti', ['primary', 'temp'],
-        c => c.t >= 19 && c.t <= 26 && c.isDay && c.sky === 'clear' && c.hour >= 9 && c.hour < 17],
     ['Baš taman', ['temp'], c => c.t >= 20 && c.t <= 25],
     ['Ni vruće ni hladno', ['temp'], c => c.t >= 17 && c.t <= 23],
-    ['Idealno za šetnju', ['primary', 'temp'],
-        (c, b) => c.t >= 14 && c.t <= 25 && c.sky && c.sky !== 'cloudy' && b <= 3
-            && c.hour >= 8 && c.hour < 22],
-    ['Večer za terasu', ['temp', 'time'], (c, b) => c.part === PART.večer && c.t >= 19 && b <= 3],
-    ['Jutro za kavu na terasi', ['temp', 'time'],
-        (c, b) => c.part === PART.jutro && c.isDay && c.t >= 15 && c.sky === 'clear' && b <= 2],
     ['Babje ljeto', ['primary', 'temp'],
         c => c.sky === 'clear' && c.isDay && c.t >= 18
             && (c.month === 10 || (c.month === 9 && c.day >= 20)
                 || (c.month === 11 && c.day <= 10))],
-    ['Miriše na proljeće', ['primary', 'temp'],
-        c => c.sky && c.sky !== 'cloudy' && c.isDay && c.t >= 14
-            && (c.month === 2 || c.month === 3)],
     ['Proljeće usred zime', ['temp'],
         c => c.isDay && c.t >= 15 && (c.month === 12 || c.month <= 2)],
     ['Jesen usred ljeta', ['temp'],
@@ -1279,46 +1072,27 @@ const QUIPS = [
     ['Pasja vrućina', ['temp'], c => c.t >= 33],
     ['Pakleno vruće', ['temp'], c => c.t >= 36],
     ['Topi se asfalt', ['temp'], c => c.t >= 35 && c.isDay],
-    ['Klima radi prekovremeno', ['temp'], c => c.t >= 33],
     ['Zvizdan', ['primary', 'temp'],
         c => c.sky === 'clear' && c.isDay && c.t >= 30 && c.hour >= 11 && c.hour < 17],
     ['Upeklo je', ['primary', 'temp'], c => c.sky === 'clear' && c.isDay && c.t >= 30],
-    ['Hlad je zlata vrijedan', ['primary', 'temp'],
-        c => c.sky && c.sky !== 'cloudy' && c.isDay && c.t >= 31],
-    ['More zove', ['temp'], c => c.isDay && c.t >= 28 && c.month >= 6 && c.month <= 9],
-    ['Vrijeme za sladoled', ['temp'], c => c.isDay && c.t >= 27],
     ['Tropska noć', ['temp', 'time'], c => c.isDark && c.t >= 20 && (c.hour >= 23 || c.hour < 6)],
-    ['Zrak stoji', ['temp', 'wind'], (c, b, w) => w !== null && b === 0 && c.t >= 28],
 
     // Sky
     ['Sunca ni za lijek', ['primary'], c => c.sky === 'cloudy' && c.isDay],
 
     // Wind
-    ['Čuvajte kape', ['wind'], (c, b) => b >= 6],
-    ['Vjetar nosi sve pred sobom', ['wind'], (c, b) => b >= 7],
-    ['Bura brije', ['wind'], (c, b, w) => w?.local === LOCAL_WIND.bura && b >= 5],
     ['Bura reže', ['wind', 'temp'],
         (c, b, w) => w?.local === LOCAL_WIND.bura && b >= 5 && c.t <= 6],
     ['Bura čisti nebo', ['primary', 'wind'],
         (c, b, w) => w?.local === LOCAL_WIND.bura && b >= 4 && c.sky === 'clear'],
-    ['Jugo i teška glava', ['wind'], (c, b, w) => w?.local === LOCAL_WIND.jugo && b >= 4],
-    ['Košava ne staje', ['wind'], (c, b, w) => w?.local === LOCAL_WIND.košava && b >= 5],
 
     // Fog and precipitation
     ['Magla da je režeš', ['primary'], c => c.fog],
     ['Ne vidi se prst pred nosom', ['primary'], c => c.fog],
-    ['Kišobran nije naodmet', ['primary'],
-        c => c.precip === 'drizzle' || (c.precip === 'rain' && c.weather.intensity === 'light')],
-    ['Kišobran obavezan', ['primary'],
-        c => c.precip === 'rain' && c.weather.intensity !== 'light' && !c.weather.freezing],
-    ['Ne bez kišobrana', ['primary'],
-        c => c.precip === 'rain' && c.weather.intensity !== 'light' && !c.weather.freezing],
     ['Nebo se otvorilo', ['primary'],
         c => c.precip === 'thunderstorm'
             || (c.precip === 'rain' && c.weather.intensity === 'heavy')],
     ['Vjetar čupa kišobrane', ['primary', 'wind'], (c, b) => c.precip === 'rain' && b >= 5],
-    ['Zimska idila', ['primary'],
-        (c, b) => c.precip === 'snow' && c.weather.intensity !== 'heavy' && b <= 2 && c.t <= 0],
 ];
 
 // =============================================================================
@@ -1330,7 +1104,7 @@ const QUIPS = [
  * @property {StationData} station - The station to describe
  * @property {WeatherConditions|null} [weather] - Weather conditions, if available
  * @property {Object<string, StationData>|null} [stations] - All stations of the source,
- *           for comparing the station with the others
+ *           for rain reported around the station
  * @property {Date} [now] - The current time (default: the device clock)
  */
 
@@ -1437,29 +1211,32 @@ export function weatherDescriptionCandidates(input) {
             for (const head of primary.heads) {
                 for (const tail of f.tails) paired.push(head + tail);
             }
-            add(f.weight * WEIGHT.factPair, ['primary', ...f.tags], paired);
+            add(f.weight * WEIGHT.factTail, ['primary', ...f.tags], paired);
         }
-    }
-
-    // Texts that leave the primary out are for a plain sky, or for when nothing is known
-    // about it; precipitation and fog are always mentioned.
-    if (!ctx.wet) {
-        add(primary ? WEIGHT.tempAlone * temp.salience : WEIGHT.tempAloneNoPrimary,
-            ['temp'], temp.alone);
-        add(primary ? WEIGHT.time * 0.15 : WEIGHT.timeNoPrimary, ['temp', 'time'], time.temp);
+    } else {
+        // Without weather conditions, the temperature carries every text.
+        add(WEIGHT.tempAlone, ['temp'], temp.alone);
+        add(WEIGHT.tempTime, ['temp', 'time'], time.temp);
         if (wind) {
-            const boost = windSalience * (primary ? 1 : WEIGHT.windNoPrimary);
-            add(WEIGHT.windAlone * boost, ['wind'], wind.alone);
-            add(WEIGHT.windTemp * boost, ['wind', 'temp'], windWithTemperature(ctx, wind, temp));
-            add(WEIGHT.time * 0.15 * windSalience, ['wind', 'temp', 'time'], time.windTemp);
+            add(WEIGHT.windTemp * windSalience, ['temp', 'wind'],
+                windWithTemperature(ctx, wind, temp));
+            add(WEIGHT.windTempTime * windSalience, ['temp', 'wind', 'time'], time.windTemp);
         }
-        for (const f of facts) add(f.weight, f.tags, f.alone);
+        for (const f of facts) {
+            const paired = [];
+            for (const ta of temp.advs) {
+                for (const tail of f.tails) paired.push(ta + tail);
+            }
+            add(f.weight * WEIGHT.factTail, ['temp', ...f.tags.filter(t => t !== 'temp')],
+                paired);
+        }
     }
 
-    // Idioms
+    // Idioms that state what every text must
     const b = ctx.beaufort ?? 0;
+    const required = primary ? 'primary' : 'temp';
     const quips = QUIPS.filter(([, tags, fits]) =>
-        (!ctx.wet || tags.includes('primary')) && fits(ctx, b, wind));
+        tags.includes(required) && fits(ctx, b, wind));
     const quipWeight = Math.min(WEIGHT.quipEach, WEIGHT.quips / quips.length);
     for (const [text, tags] of quips) add(quipWeight, [...tags, 'quip'], [text]);
 
