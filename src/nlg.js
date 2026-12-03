@@ -352,9 +352,10 @@ function nearbyDistance(lat1, lon1, lat2, lon2) {
 
 /**
  * Wind chill by the JAG/TI formula, which is defined up to 10 °C and from 1.34 m/s;
- * outside that range the air temperature stands.
+ * outside that range the air temperature stands. Also used by the renderer for the
+ * felt temperature in the info line.
  */
-function feelsLike(temp, windSpeed) {
+export function feelsLike(temp, windSpeed) {
     if (windSpeed === null || temp > 10 || windSpeed < 1.34) return temp;
     const v = Math.pow(windSpeed * 3.6, 0.16);
     return Math.min(temp, 13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * temp * v);

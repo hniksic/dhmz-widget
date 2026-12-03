@@ -1,6 +1,7 @@
 /**
  * Render-path checks: rendering around the Open-Meteo request, the "unchanged data"
- * skip, the condition line, the forecast link lookup, and the time label.
+ * skip, the felt temperature, the condition line, the forecast link lookup, and the time
+ * label.
  *
  * Tests marked "control" run the same scenario without the fault, to show that the
  * selectors, fixtures and mocks are sound.
@@ -8,7 +9,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, gate, dhmzXml, pljusakHtml, T0, MINUTE, HOUR } from './harness.js';
+import {
+    startApp, gate, dhmzXml, pljusakHtml, DHMZ_STATIONS, PLJUSAK_STATIONS,
+    T0, MINUTE, HOUR,
+} from './harness.js';
 
 // =============================================================================
 // LOCAL HELPERS
@@ -289,6 +293,46 @@ test('the distance warning follows the user when the nearest station is unchange
         assert.ok(app.visible('#distance-warning'));
         assert.equal(app.text('#subtitle-value'), 'Grič');
         assert.equal(app.count('Displaying:'), 1);
+    });
+
+// =============================================================================
+// Felt temperature in the info line
+// =============================================================================
+
+test('DHMZ: a cold wind shows the felt temperature, the default calm data does not',
+    async () => {
+        const app = await startDhmz({
+            handlers: {
+                dhmz: () => dhmzXml({
+                    stations: [{ ...DHMZ_STATIONS[0], temp: 2.0, wind: 8 }],
+                }),
+            },
+        });
+        assert.ok(app.visible('#feels-like'));
+        assert.equal(app.text('#feels-like-value'), '-4');
+
+        // 5.2 °C at 2.1 m/s feels like 3.5 °C, less than 3 degrees colder
+        const calm = await startDhmz();
+        assert.ok(!calm.visible('#feels-like'));
+    });
+
+test('pljusak: the felt temperature hides on refresh when it nears the measured one',
+    async () => {
+        // At 5 °C, a 4 m/s wind feels like 1.8 °C and a 3.5 m/s wind like 2.1 °C: just
+        // over and just under the threshold of 3 degrees
+        const withWind = wind => pljusakHtml({
+            stations: [{ ...PLJUSAK_STATIONS[0], temp: 5.0, wind }],
+        });
+        const app = await startPljusak({
+            handlers: { pljusak: ({ n }) => withWind(n > 1 ? 3.5 : 4) },
+        });
+        assert.ok(app.visible('#feels-like'));
+        assert.equal(app.text('#feels-like-value'), '2');
+
+        await app.jump(61_234);
+        await app.focus();
+        assert.equal(app.count('Displaying:'), 2);
+        assert.ok(!app.visible('#feels-like'));
     });
 
 // =============================================================================

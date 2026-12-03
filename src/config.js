@@ -353,6 +353,9 @@ export const TYPEAHEAD_TIMEOUT_MS = 2000;
 /** Distance (km) at which to warn user about station distance */
 export const DISTANCE_WARNING_THRESHOLD = 20;
 
+/** How far (°C) the felt temperature must be below the measured one to be shown */
+export const FEELS_LIKE_THRESHOLD = 3;
+
 // =============================================================================
 // SHARED STATE
 // =============================================================================

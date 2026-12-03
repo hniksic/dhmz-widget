@@ -6,7 +6,7 @@
 
 import {
     getSourceConfig, cachedStations, OLD_THRESHOLD_MS,
-    DISTANCE_WARNING_THRESHOLD, NEAREST_LOCATION, DATA_SOURCE,
+    DISTANCE_WARNING_THRESHOLD, FEELS_LIKE_THRESHOLD, NEAREST_LOCATION, DATA_SOURCE,
     getSelectedLocation, setSelectedLocation,
     getSelectedLocationCoords, setSelectedLocationCoords
 } from './config.js';
@@ -17,7 +17,7 @@ import {
 } from './geo.js';
 import { hide, show, setText, LocationPicker } from './ui.js';
 import { fetchCurrentWeather } from './current-weather.js';
-import { generateWeatherDescription } from './nlg.js';
+import { generateWeatherDescription, feelsLike } from './nlg.js';
 
 /** Counter to track render operations for race condition prevention */
 let renderGeneration = 0;
@@ -208,6 +208,17 @@ async function render(station, distance) {
     }
 
     renderDistanceWarning(distance);
+
+    // Show the felt temperature (wind chill) only when it is well below the measured one,
+    // in whole degrees, with the same ASCII minus as the big temperature
+    const feelsLikeEl = document.getElementById('feels-like');
+    const feel = feelsLike(station.temperature, station.windSpeed);
+    if (station.temperature - feel >= FEELS_LIKE_THRESHOLD) {
+        setText('feels-like-value', String(Math.round(feel)));
+        feelsLikeEl.hidden = false;
+    } else {
+        feelsLikeEl.hidden = true;
+    }
 
     // DHMZ supplies the condition text with the data. For pljusak.com it is generated at
     // the end of the render; until then, a re-render of the same station keeps its
