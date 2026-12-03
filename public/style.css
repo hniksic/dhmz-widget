@@ -29,12 +29,17 @@
     --map-stroke: #544551;
     --map-neighbor-stroke: #473944;
     --station-dot: rgba(255, 255, 255, 0.7);
-    --station-dot-hover: #fff;
     --station-ghost: rgba(255, 255, 255, 0.25);
     --tooltip-bg: rgba(0, 0, 0, 0.8);
 
+    /* Station dot temperature scale (stops at -10, 0, 12, 24 and 35 °C, see map.js) */
+    --temp-frost: #8f7dff;
+    --temp-cold: #4f9dff;
+    --temp-mild: #ece6df;
+    --temp-warm: #ffa23d;
+    --temp-hot: #ff4438;
+
     /* Accent colors */
-    --accent-selected: #4ecdc4;
     --accent-highlight: #ffdd57;
     --accent-user: #3b82f6;
     --accent-error: #ff6b6b;
@@ -82,12 +87,17 @@
         --map-stroke: #8ba5b0;
         --map-neighbor-stroke: #b0c4cc;
         --station-dot: rgba(26, 26, 46, 0.6);
-        --station-dot-hover: #1a1a2e;
         --station-ghost: rgba(26, 26, 46, 0.2);
         --tooltip-bg: rgba(26, 26, 46, 0.9);
 
+        /* Station dot temperature scale */
+        --temp-frost: #5b3fd6;
+        --temp-cold: #2f6fd6;
+        --temp-mild: #a39a90;
+        --temp-warm: #ec8a12;
+        --temp-hot: #d42a1c;
+
         /* Accent colors - slightly adjusted for light bg */
-        --accent-selected: #0d9488;
         --accent-highlight: #d97706;
         --accent-user: #2563eb;
         --accent-error: #dc2626;
@@ -237,11 +247,6 @@ body {
         r: 0.5;
     }
 
-    .station-dot.prehighlight,
-    .station-dot.tapped {
-        r: 0.8;
-    }
-
     .user-dot {
         r: 0.5;
     }
@@ -320,37 +325,30 @@ body {
     vector-effect: non-scaling-stroke;
 }
 
+/* The fill of a station dot is its temperature (--dot-fill, set by map.js), so its
+   states are shown by a larger size and a ring: the selected station in the text color,
+   the one about to be selected in the highlight color of the station label. */
 .station-dot {
-    fill: var(--station-dot);
+    fill: var(--dot-fill, var(--station-dot));
     cursor: pointer;
-    transition: fill 0.15s;
 }
 
-.station-dot:hover {
-    fill: var(--station-dot-hover);
-}
-
+.station-dot.selected,
 .station-dot.prehighlight,
-.station-dot.prehighlight:hover {
-    fill: var(--accent-highlight);
+.station-dot.tapped,
+.station-dot.nearest-highlight {
+    r: 0.9;
+    stroke-width: 0.35;
 }
 
 .station-dot.selected {
-    fill: var(--accent-selected);
+    stroke: var(--text-primary);
 }
 
-.station-dot.selected.prehighlight,
-.station-dot.selected.prehighlight:hover {
-    fill: var(--accent-highlight);
-}
-
-.station-dot.tapped {
-    fill: var(--accent-highlight);
-}
-
+.station-dot.prehighlight,
+.station-dot.tapped,
 .station-dot.nearest-highlight {
-    stroke: var(--accent-user);
-    stroke-width: 0.4;
+    stroke: var(--accent-highlight);
 }
 
 .station-dot.ghost {
@@ -359,8 +357,8 @@ body {
 }
 
 .user-dot.selected {
-    stroke: var(--accent-selected);
-    stroke-width: 0.4;
+    stroke: var(--text-primary);
+    stroke-width: 0.35;
 }
 
 .user-dot.tapped,

@@ -30,11 +30,56 @@ function createSvgElement(tag, attrs = {}) {
 }
 
 // =============================================================================
+// TEMPERATURE SCALE
+// =============================================================================
+
+/**
+ * Fixed scale on which the station dots are colored by temperature, so that a color
+ * means the same temperature on every day: blue for frost and cold, neutral around 12 °C,
+ * orange and red for heat. It has no green, so it stays readable with red-green color
+ * blindness. Each stop names a CSS variable that style.css sets per theme. Between two
+ * stops the color is mixed in Oklab; beyond the ends it stays at the end color.
+ */
+const TEMPERATURE_STOPS = [
+    [-10, '--temp-frost'],
+    [0, '--temp-cold'],
+    [12, '--temp-mild'],
+    [24, '--temp-warm'],
+    [35, '--temp-hot'],
+];
+
+/**
+ * CSS color of a station dot at the given temperature.
+ * @param {number} t - Temperature in °C
+ * @returns {string} e.g. "color-mix(in oklab, var(--temp-warm) 25%, var(--temp-mild))"
+ */
+function temperatureColor(t) {
+    const [lowest, lowestColor] = TEMPERATURE_STOPS[0];
+    if (t <= lowest) return `var(${lowestColor})`;
+    for (let i = 1; i < TEMPERATURE_STOPS.length; i++) {
+        const [upper, upperColor] = TEMPERATURE_STOPS[i];
+        if (t < upper) {
+            const [lower, lowerColor] = TEMPERATURE_STOPS[i - 1];
+            const share = Math.round((t - lower) / (upper - lower) * 100);
+            return `color-mix(in oklab, var(${upperColor}) ${share}%, `
+                + `var(${lowerColor}))`;
+        }
+    }
+    return `var(${TEMPERATURE_STOPS.at(-1)[1]})`;
+}
+
+// =============================================================================
 // STATION MAP
 // =============================================================================
 
 /**
  * StationMap - Handles all map-related state and interactions.
+ *
+ * Each station is a dot colored by its temperature (TEMPERATURE_STOPS). The states of a
+ * dot are shown by a larger size and a ring, since the fill is taken: the selected
+ * station has a ring in the text color; a station highlighted by hover or a first tap,
+ * and the station that the user location dot stands for, have one in the highlight
+ * color.
  *
  * Interaction modes:
  * - Desktop: hover highlights nearest station + shows tooltip,
@@ -369,11 +414,16 @@ export const StationMap = {
             circle.setAttribute('data-station', name);
             circle.setAttribute('data-lat', station.lat);
             circle.setAttribute('data-lon', station.lon);
+            circle.style.setProperty('--dot-fill', temperatureColor(station.temperature));
             circle.addEventListener('click', () => self.selectStation(name));
             circle.addEventListener('mouseenter', (e) => self.showTooltip(e, name));
             circle.addEventListener('mouseleave', () => self.hideTooltip());
             dotsGroup.appendChild(circle);
         }
+        // The selected dot is drawn last, so that its neighbors do not cover its ring
+        const selectedDot = selectedStation && dotsGroup.querySelector(
+            `.station-dot[data-station="${CSS.escape(selectedStation)}"]`);
+        if (selectedDot) dotsGroup.appendChild(selectedDot);
 
         // Add ghost dot for selected station not in current source
         if (selectedLocation !== NEAREST_LOCATION && !cachedStations[selectedLocation]) {

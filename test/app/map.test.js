@@ -1,13 +1,15 @@
 /**
- * Touch handling on the station map. Touch sequences are dispatched as synthetic touch
- * events on the map's SVG element, which reach the same listeners that real touches do.
- * jsdom has no layout, so every element is given the same 400x400 box at the origin,
- * which is all the map's coordinate conversion needs.
+ * The station map: touch handling, and what the dots show.
+ *
+ * Touch sequences are dispatched as synthetic touch events on the map's SVG element,
+ * which reach the same listeners that real touches do. jsdom has no layout, so every
+ * element is given the same 400x400 box at the origin, which is all the map's coordinate
+ * conversion needs.
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp } from './harness.js';
+import { PLJUSAK_STATIONS, pljusakHtml, startApp } from './harness.js';
 
 // =============================================================================
 // LOCAL HELPERS
@@ -32,6 +34,17 @@ async function openMap() {
     await app.click('#map-trigger');
     assert.ok(app.visible('#map-modal'));
     assert.equal(app.$$('.station-dot[data-station="Split-Marjan"]').length, 1);
+    return app;
+}
+
+/** Opens the map on pljusak data with the given stations, the first one selected. */
+async function openPljusakMap(stations) {
+    const app = await startApp({
+        source: 'pljusak', location: stations[0].name,
+        handlers: { pljusak: pljusakHtml({ stations }) },
+    });
+    await app.click('#map-trigger');
+    assert.ok(app.visible('#map-modal'));
     return app;
 }
 
@@ -126,5 +139,25 @@ describe('an interrupted touch gesture does not swallow the next tap', () => {
         // A tap outside the map content lands on the modal backdrop.
         await app.click('#map-modal');
         assert.ok(!app.visible('#map-modal'));
+    });
+});
+
+describe('what the map shows', () => {
+    test('dot colors follow a fixed temperature scale, clamped at its ends', async () => {
+        const temps = { A: -25, B: -10, C: -5, D: 6, E: 29.5, F: 35, G: 41 };
+        const app = await openPljusakMap(Object.entries(temps).map(([name, temp], i) => ({
+            ...PLJUSAK_STATIONS[0], name, lat: 45 + i * 0.1, temp,
+        })));
+        const fill = name => app.$(`.station-dot[data-station="${name}"]`)
+            .style.getPropertyValue('--dot-fill');
+        assert.deepEqual(Object.keys(temps).map(fill), [
+            'var(--temp-frost)',
+            'var(--temp-frost)',
+            'color-mix(in oklab, var(--temp-cold) 50%, var(--temp-frost))',
+            'color-mix(in oklab, var(--temp-mild) 50%, var(--temp-cold))',
+            'color-mix(in oklab, var(--temp-hot) 50%, var(--temp-warm))',
+            'var(--temp-hot)',
+            'var(--temp-hot)',
+        ]);
     });
 });
