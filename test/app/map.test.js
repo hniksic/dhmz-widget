@@ -21,17 +21,17 @@ const SIZE = 400;
 /** Side of the map's SVG viewBox (StationMap.config.viewBox). */
 const VIEW_BOX = 100;
 
+/** Gives every element the same SIZE x SIZE box at the origin. */
+function layOut(window) {
+    window.Element.prototype.getBoundingClientRect = () => ({
+        x: 0, y: 0, left: 0, top: 0, right: SIZE, bottom: SIZE,
+        width: SIZE, height: SIZE,
+    });
+}
+
 /** Opens the map on DHMZ data with a known selection and no user location. */
 async function openMap() {
-    const app = await startApp({
-        source: 'dhmz', location: 'Zagreb-Grič',
-        init: window => {
-            window.Element.prototype.getBoundingClientRect = () => ({
-                x: 0, y: 0, left: 0, top: 0, right: SIZE, bottom: SIZE,
-                width: SIZE, height: SIZE,
-            });
-        },
-    });
+    const app = await startApp({ source: 'dhmz', location: 'Zagreb-Grič', init: layOut });
     assert.equal(app.text('#subtitle-value'), 'Grič');
     await app.click('#map-trigger');
     assert.ok(app.visible('#map-modal'));
@@ -70,6 +70,30 @@ async function touch(app, type, touches, changed = touches) {
     event.changedTouches = changed.map(make);
     svg.dispatchEvent(event);
     await app.settle();
+}
+
+/**
+ * A user position south of Zagreb whose closest station (Zagreb, Trešnjevka) is far
+ * enough on the whole map for a line between them, also when the station has a ring.
+ */
+const SOUTH_OF_ZAGREB = { lat: 45.45, lon: 15.95 };
+
+/** Opens the map on the default pljusak data, at SOUTH_OF_ZAGREB. */
+async function openMapWithPosition(location) {
+    const app = await startApp({
+        source: 'pljusak', location, geolocation: SOUTH_OF_ZAGREB, init: layOut,
+    });
+    await app.click('#map-trigger');
+    assert.ok(app.visible('#map-modal'));
+    return app;
+}
+
+/** Where the user position arrow is on the screen. */
+function arrowCenter(app) {
+    const transform = app.$('.user-arrow').getAttribute('transform');
+    const [x, y] = transform.match(/translate\(([-\d.e]+) ([-\d.e]+)\)/)
+        .slice(1).map(Number);
+    return { x: x / VIEW_BOX * SIZE, y: y / VIEW_BOX * SIZE };
 }
 
 /** Where a station dot is on the screen. */
@@ -193,4 +217,52 @@ describe('what the map shows', () => {
         assert.ok(app.$$('.station-dot').length > 0);
         assert.equal(app.$$('.rain-halo').length, 0);
     });
+});
+
+describe('the user position and the closest station', () => {
+    test('without a position there is no arrow and no line', async () => {
+        const app = await openMap();
+        assert.equal(app.$$('.user-arrow').length, 0);
+        assert.equal(app.$$('.nearest-link').length, 0);
+    });
+
+    test('the line to the closest station is dotted while another station is selected',
+        async () => {
+            const app = await openMapWithPosition('Split, Žnjan');
+            const link = app.$('.nearest-link');
+            assert.ok(!link.classList.contains('following'));
+            assert.equal(link.getAttribute('display'), null);
+            assert.ok(!app.hasClass('.station-dot[data-station="Zagreb, Trešnjevka"]',
+                'selected'));
+        });
+
+    test('the line is solid and the closest station ringed when following it', async () => {
+        const app = await openMapWithPosition('Najbliža');
+        const link = app.$('.nearest-link');
+        assert.ok(link.classList.contains('following'));
+        assert.equal(link.getAttribute('display'), null);
+        assert.ok(app.hasClass('.station-dot[data-station="Zagreb, Trešnjevka"]', 'selected'));
+    });
+
+    test('no line is drawn where the closest station is next to the position', async () => {
+        const app = await startApp({
+            source: 'pljusak', location: 'Najbliža', init: layOut,
+            geolocation: { lat: 45.79, lon: 15.95 },
+        });
+        await app.click('#map-trigger');
+        assert.equal(app.$('.nearest-link').getAttribute('display'), 'none');
+    });
+
+    test('tapping the arrow twice selects "Najbliža", the first tap marks only the arrow',
+        async () => {
+            const app = await openMapWithPosition('Split, Žnjan');
+            await tap(app, arrowCenter(app));
+            assert.ok(app.hasClass('.user-arrow', 'tapped'));
+            assert.equal(app.text('#station-label'), 'Moja lokacija');
+            assert.equal(app.$$('.station-dot.tapped, .station-dot.prehighlight').length, 0);
+
+            await tap(app, arrowCenter(app));
+            assert.ok(!app.visible('#map-modal'));
+            assert.equal(app.window.localStorage.getItem('selected-location'), 'Najbliža');
+        });
 });

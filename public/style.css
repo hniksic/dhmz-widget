@@ -45,7 +45,6 @@
 
     /* Accent colors */
     --accent-highlight: #ffdd57;
-    --accent-user: #3b82f6;
     --accent-error: #ff6b6b;
     --accent-stale: rgba(255, 200, 100, 0.7);
     --toast-text: rgba(255, 200, 100, 0.9);
@@ -107,7 +106,6 @@
 
         /* Accent colors - slightly adjusted for light bg */
         --accent-highlight: #d97706;
-        --accent-user: #2563eb;
         --accent-error: #dc2626;
         --accent-stale: rgba(180, 120, 40, 0.8);
         --toast-text: rgba(146, 94, 24, 0.95);
@@ -254,14 +252,6 @@ body {
     .station-dot {
         r: 0.5;
     }
-
-    .user-dot {
-        r: 0.5;
-    }
-
-    .user-dot-pulse {
-        r: 0.5;
-    }
 }
 
 .map-source {
@@ -357,10 +347,10 @@ body {
     cursor: pointer;
 }
 
+/* The ring sizes match DOT_RADIUS and RINGED_DOT_EDGE in map.js */
 .station-dot.selected,
 .station-dot.prehighlight,
-.station-dot.tapped,
-.station-dot.nearest-highlight {
+.station-dot.tapped {
     r: 0.9;
     stroke-width: 0.35;
 }
@@ -370,8 +360,7 @@ body {
 }
 
 .station-dot.prehighlight,
-.station-dot.tapped,
-.station-dot.nearest-highlight {
+.station-dot.tapped {
     stroke: var(--accent-highlight);
 }
 
@@ -380,24 +369,44 @@ body {
     cursor: default;
 }
 
-.user-dot.selected {
-    stroke: var(--text-primary);
-    stroke-width: 0.35;
-}
-
-.user-dot.tapped,
-.user-dot.prehighlight {
-    fill: var(--accent-highlight);
-}
-
-.user-dot {
-    fill: var(--accent-user);
+/* The user's position: an arrowhead in the text color, outlined in the map background so
+   that it stays legible over station dots, in the highlight color when hovered or
+   tapped. Its sizes are in map units, like those of the dots. */
+.user-arrow {
+    fill: var(--text-primary);
+    stroke: var(--panel-bg);
+    stroke-width: 0.29;
+    stroke-linejoin: round;
+    paint-order: stroke;
     cursor: pointer;
 }
 
-.user-dot-pulse {
-    fill: var(--accent-user);
+.user-arrow.prehighlight,
+.user-arrow.tapped {
+    fill: var(--accent-highlight);
+}
+
+/* Line from the position to the closest station: dotted, or solid when "Najbliža" is
+   the selection */
+.nearest-link {
+    stroke: var(--text-primary);
+    stroke-linecap: round;
+    stroke-width: 0.38;
+    stroke-dasharray: 0.03 1;
+    opacity: 0.8;
+    pointer-events: none;
+}
+
+.nearest-link.following {
+    stroke-width: 0.35;
+    stroke-dasharray: none;
+    opacity: 0.95;
+}
+
+.user-pulse {
+    fill: var(--text-primary);
     opacity: 0.4;
+    pointer-events: none;
     animation: pulse 2s ease-out infinite;
 }
 
@@ -407,7 +416,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .user-dot-pulse {
+    .user-pulse {
         animation: none;
         opacity: 0.3;
     }

@@ -113,18 +113,61 @@ function rainHalos(stations, nowMs) {
 }
 
 // =============================================================================
+// USER POSITION
+// =============================================================================
+// All sizes are in map units (the SVG viewBox is 100 units wide), and like the station
+// dots they keep their size on the screen at every zoom.
+
+/** Arrowhead pointing up that marks the user's position, around the position at 0,0. */
+const USER_ARROW_PATH = 'M0,-2.21 L1.59,1.76 L0,0.91 L-1.59,1.76 Z';
+
+/** Distance from the position within which the arrow, with its outline, is drawn. */
+const USER_ARROW_REACH = 2.65;
+
+/**
+ * Distance from the position within which a hover or tap picks the arrow, even where a
+ * station is closer: such a station is hidden under the arrow.
+ */
+const USER_ARROW_HIT = 1.8;
+
+/** Radius of a station dot, and the outer edge of one drawn with a ring (style.css). */
+const DOT_RADIUS = 0.5;
+const RINGED_DOT_EDGE = 0.9 + 0.35 / 2;
+
+/**
+ * Gaps between the line to the closest station and the things it joins: after the
+ * arrow's reach, and before the edge of the station dot. Where less than
+ * NEAREST_LINK_MIN_LENGTH would be left between them, no line is drawn.
+ */
+const NEAREST_LINK_GAP_START = 0.44;
+const NEAREST_LINK_GAP_END = 0.74;
+const NEAREST_LINK_MIN_LENGTH = 0.88;
+
+// =============================================================================
+// LABELS
+// =============================================================================
+
+/** Least distance (px) between a label or tooltip and the side of the map container. */
+const LABEL_MARGIN = 6;
+
+// =============================================================================
 // STATION MAP
 // =============================================================================
 
 /**
  * StationMap - Handles all map-related state and interactions.
  *
- * Each station is a dot colored by its temperature (TEMPERATURE_STOPS). The states of a
- * dot are shown by a larger size and a ring, since the fill is taken: the selected
- * station has a ring in the text color; a station highlighted by hover or a first tap,
- * and the station that the user location dot stands for, have one in the highlight
- * color. Behind the dots, a soft halo marks each station where rain fell in the last
- * hour (rainHalos()).
+ * Each station is a dot colored by its temperature (TEMPERATURE_STOPS), and nothing else
+ * on the map is a disc. The states of a dot are shown by a larger size and a ring, since
+ * the fill is taken: the selected station has a ring in the text color; a station
+ * highlighted by hover or a first tap has one in the highlight color. Behind the dots, a
+ * soft halo marks each station where rain fell in the last hour (rainHalos()).
+ *
+ * When the user's position is known, it is shown by an arrowhead in the text color,
+ * which also stands for "Najbliža": it is hovered, tapped and selected like a station,
+ * and takes the highlight color when hovered or tapped. A thin line joins it to the
+ * station nearest to it: solid when "Najbliža" is the selection (and that station then
+ * has the selection ring), dotted otherwise.
  *
  * Interaction modes:
  * - Desktop: hover highlights nearest station + shows tooltip,
@@ -157,6 +200,10 @@ export const StationMap = {
     highlight: null,
     /** Currently tapped station name (mobile two-tap selection) */
     tapped: null,
+    /** The user's position as of the last renderStations(), null if unknown */
+    userCoords: null,
+    /** Name of the station nearest to userCoords, null if either is unknown */
+    nearestStation: null,
     /** Active pan/drag state (shared by mouse and touch) */
     drag: null,
     /** Active pinch-to-zoom state (touch only) */
@@ -425,16 +472,19 @@ export const StationMap = {
             dot.setAttribute('cy', y);
         });
 
-        // Update user location dots
-        document.querySelectorAll('.user-dot, .user-dot-pulse').forEach(dot => {
-            const lat = parseFloat(dot.getAttribute('data-lat'));
-            const lon = parseFloat(dot.getAttribute('data-lon'));
-            if (isFinite(lat) && isFinite(lon)) {
-                const { x, y } = self.latLonToSvg(lat, lon);
-                dot.setAttribute('cx', x);
-                dot.setAttribute('cy', y);
-            }
-        });
+        // Update the user position marker and its line to the closest station
+        const coords = this.userCoords;
+        if (coords) {
+            const { x, y } = this.latLonToSvg(coords.lat, coords.lon);
+            document.querySelectorAll('.user-pulse').forEach(pulse => {
+                pulse.setAttribute('cx', x);
+                pulse.setAttribute('cy', y);
+            });
+            document.querySelectorAll('.user-arrow').forEach(arrow => {
+                arrow.setAttribute('transform', `translate(${x} ${y})`);
+            });
+        }
+        this.updateNearestLink();
 
         this.updateOutlineTransform();
 
@@ -470,9 +520,12 @@ export const StationMap = {
         }
 
         const selectedLocation = getSelectedLocation();
-        const coords = Geolocation.coords;
+        const coords = this.userCoords = Geolocation.coords;
+        this.nearestStation = coords
+            ? findNearestStation(cachedStations, coords.lat, coords.lon)?.name ?? null
+            : null;
         const selectedStation = selectedLocation === NEAREST_LOCATION
-            ? (coords ? findNearestStation(cachedStations, coords.lat, coords.lon)?.name : null)
+            ? this.nearestStation
             : selectedLocation;
 
         const self = this;
@@ -520,41 +573,80 @@ export const StationMap = {
             }
         }
 
-        // Add user location marker if available (also acts as "Najbliža" selector)
+        // Add the user position marker if available (also acts as "Najbliža" selector),
+        // with the line to the closest station beneath it
         if (coords) {
             const { x, y } = this.latLonToSvg(coords.lat, coords.lon);
-            const isSelected = selectedLocation === NEAREST_LOCATION;
 
-            const pulse = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-            pulse.setAttribute('cx', x);
-            pulse.setAttribute('cy', y);
-            pulse.setAttribute('r', 0.5);
-            pulse.setAttribute('class', 'user-dot-pulse');
-            pulse.setAttribute('data-lat', coords.lat);
-            pulse.setAttribute('data-lon', coords.lon);
-            userGroup.appendChild(pulse);
+            if (this.nearestStation) {
+                const following = selectedLocation === NEAREST_LOCATION;
+                userGroup.appendChild(createSvgElement('line', {
+                    class: 'nearest-link' + (following ? ' following' : ''),
+                }));
+            }
 
-            const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-            dot.setAttribute('cx', x);
-            dot.setAttribute('cy', y);
-            dot.setAttribute('r', 0.5);
-            dot.setAttribute('class', 'user-dot' + (isSelected ? ' selected' : ''));
-            dot.setAttribute('data-lat', coords.lat);
-            dot.setAttribute('data-lon', coords.lon);
-            dot.setAttribute('data-station', NEAREST_LOCATION);
-            dot.addEventListener('click', () => self.selectStation(NEAREST_LOCATION));
-            dot.addEventListener('mouseenter', (e) => {
-                self.showTooltip(e, self.getNearestLabel());
-                self.highlightNearestStation(true);
+            userGroup.appendChild(createSvgElement('circle', {
+                class: 'user-pulse', cx: x, cy: y, r: DOT_RADIUS,
+            }));
+
+            const arrow = createSvgElement('g', {
+                class: 'user-arrow', transform: `translate(${x} ${y})`,
+                'data-station': NEAREST_LOCATION,
             });
-            dot.addEventListener('mouseleave', () => {
-                self.hideTooltip();
-                self.highlightNearestStation(false);
-            });
-            userGroup.appendChild(dot);
+            arrow.appendChild(createSvgElement('path', { d: USER_ARROW_PATH }));
+            arrow.addEventListener('click', () => self.selectStation(NEAREST_LOCATION));
+            arrow.addEventListener('mouseenter',
+                (e) => self.showTooltip(e, NEAREST_LOCATION));
+            arrow.addEventListener('mouseleave', () => self.hideTooltip());
+            userGroup.appendChild(arrow);
         }
+        this.updateNearestLink();
 
         this.updateOutlineTransform();
+    },
+
+    /**
+     * Place the line from the user position arrow to the closest station: from just
+     * outside the arrow to just short of the edge of the station's dot, which is larger
+     * when it has a ring. Hidden when the two are too close for a line between them.
+     */
+    updateNearestLink() {
+        const link = document.querySelector('.nearest-link');
+        const coords = this.userCoords;
+        const station = this.nearestStation && cachedStations?.[this.nearestStation];
+        if (!link || !coords || !station) return;
+
+        const from = this.latLonToSvg(coords.lat, coords.lon);
+        const to = this.latLonToSvg(station.lat, station.lon);
+        const length = Math.hypot(to.x - from.x, to.y - from.y);
+        const dot = this.markerOf(this.nearestStation);
+        const ringed = ['selected', 'prehighlight', 'tapped']
+            .some(state => dot?.classList.contains(state));
+        const start = USER_ARROW_REACH + NEAREST_LINK_GAP_START;
+        const end = length - (ringed ? RINGED_DOT_EDGE : DOT_RADIUS) - NEAREST_LINK_GAP_END;
+        if (end - start < NEAREST_LINK_MIN_LENGTH) {
+            link.setAttribute('display', 'none');
+            return;
+        }
+        const ux = (to.x - from.x) / length;
+        const uy = (to.y - from.y) / length;
+        link.removeAttribute('display');
+        link.setAttribute('x1', from.x + ux * start);
+        link.setAttribute('y1', from.y + uy * start);
+        link.setAttribute('x2', from.x + ux * end);
+        link.setAttribute('y2', from.y + uy * end);
+    },
+
+    /**
+     * The element that stands for a station on the map: its dot, or the user position
+     * arrow for "Najbliža".
+     * @param {string} stationName
+     * @returns {Element|null}
+     */
+    markerOf(stationName) {
+        if (stationName === NEAREST_LOCATION) return document.querySelector('.user-arrow');
+        return document.querySelector(
+            `.station-dot[data-station="${CSS.escape(stationName)}"]`);
     },
 
     // --- Selection and Highlighting ---
@@ -579,11 +671,15 @@ export const StationMap = {
             }
         }
 
-        // Also consider the user's GPS location as the "Najbliža" candidate
-        const coords = Geolocation.coords;
+        // Also consider the user's GPS location as the "Najbliža" candidate. Anywhere on
+        // its arrow it wins over the stations, since those are hidden beneath it.
+        const coords = this.userCoords;
         if (coords) {
             const dist = haversineDistance(lat, lon, coords.lat, coords.lon);
-            if (dist < minDist) {
+            const point = this.latLonToSvg(lat, lon);
+            const user = this.latLonToSvg(coords.lat, coords.lon);
+            if (dist < minDist
+                || Math.hypot(point.x - user.x, point.y - user.y) < USER_ARROW_HIT) {
                 nearest = NEAREST_LOCATION;
             }
         }
@@ -602,82 +698,41 @@ export const StationMap = {
         const nearest = this.findNearestWithinSnap(lat, lon);
 
         if (nearest !== this.highlight) {
-            // Remove old highlight
-            document.querySelectorAll('.station-dot.prehighlight, .user-dot.prehighlight').forEach(el => {
-                el.classList.remove('prehighlight');
-                el.setAttribute('r', 0.5);
-            });
-
-            // Add new highlight
-            if (nearest) {
-                const sel = CSS.escape(nearest);
-                const dot = document.querySelector(`.station-dot[data-station="${sel}"]`)
-                    || document.querySelector(`.user-dot[data-station="${sel}"]`);
-                if (dot) {
-                    dot.classList.add('prehighlight');
-                    dot.setAttribute('r', 0.8);
-                }
-            }
-            // Highlight the nearest station when hovering near user dot
-            this.highlightNearestStation(nearest === NEAREST_LOCATION);
+            this.clearHighlight();
+            if (nearest) this.markerOf(nearest)?.classList.add('prehighlight');
             this.highlight = nearest;
+            this.updateNearestLink();
         }
         return nearest;
     },
 
     /** Clear prehighlight state */
     clearHighlight() {
-        document.querySelectorAll('.station-dot.prehighlight, .user-dot.prehighlight').forEach(el => {
+        document.querySelectorAll('.prehighlight').forEach(el => {
             el.classList.remove('prehighlight');
-            el.setAttribute('r', 0.5);
         });
         this.highlight = null;
+        this.updateNearestLink();
     },
 
     /** Clear tapped station state */
     clearTapped() {
-        document.querySelectorAll('.station-dot.tapped, .user-dot.tapped').forEach(el => {
+        document.querySelectorAll('.tapped').forEach(el => {
             el.classList.remove('tapped');
-            el.setAttribute('r', 0.5);
         });
         this.tapped = null;
         this.hideLabel();
-        this.highlightNearestStation(false);
+        this.updateNearestLink();
     },
 
     /**
-     * Get tooltip/label text for the user location dot.
-     * @returns {string} e.g. "Prati najbližu (Krapina)" or "Prati najbližu"
+     * Text of the tooltip and of the tap label for a station dot or the user position
+     * arrow.
+     * @param {string} stationName - Station name, or NEAREST_LOCATION for the arrow
+     * @returns {string}
      */
-    getNearestLabel() {
-        const coords = Geolocation.coords;
-        if (coords && cachedStations) {
-            const nearest = findNearestStation(cachedStations, coords.lat, coords.lon);
-            if (nearest) return `Prati najbližu (${nearest.name})`;
-        }
-        return 'Prati najbližu';
-    },
-
-    /**
-     * Add or remove nearest-highlight class on the nearest station dot.
-     * Creates a visual link between the user dot and the nearest station.
-     * @param {boolean} show - Whether to add or remove the highlight
-     */
-    highlightNearestStation(show) {
-        // Always clear existing highlights first
-        document.querySelectorAll('.station-dot.nearest-highlight').forEach(el => {
-            el.classList.remove('nearest-highlight');
-        });
-        if (show) {
-            const coords = Geolocation.coords;
-            if (coords && cachedStations) {
-                const nearest = findNearestStation(cachedStations, coords.lat, coords.lon);
-                if (nearest) {
-                    const dot = document.querySelector(`.station-dot[data-station="${CSS.escape(nearest.name)}"]`);
-                    if (dot) dot.classList.add('nearest-highlight');
-                }
-            }
-        }
+    labelText(stationName) {
+        return stationName === NEAREST_LOCATION ? 'Moja lokacija' : stationName;
     },
 
     /**
@@ -692,15 +747,8 @@ export const StationMap = {
         } else {
             this.clearTapped();
             this.tapped = stationName;
-            const sel = CSS.escape(stationName);
-            const dot = document.querySelector(`.station-dot[data-station="${sel}"]`)
-                || document.querySelector(`.user-dot[data-station="${sel}"]`);
-            if (dot) {
-                dot.classList.add('tapped');
-                dot.setAttribute('r', 0.8);
-            }
-            // Highlight nearest station when tapping user dot
-            this.highlightNearestStation(stationName === NEAREST_LOCATION);
+            this.markerOf(stationName)?.classList.add('tapped');
+            this.updateNearestLink();
             this.showLabel(stationName);
         }
     },
@@ -717,7 +765,7 @@ export const StationMap = {
     /**
      * Show tooltip near the cursor/touch position.
      * @param {MouseEvent|TouchEvent} event
-     * @param {string} stationName
+     * @param {string} stationName - Station name, or NEAREST_LOCATION for the arrow
      */
     showTooltip(event, stationName) {
         const tooltip = document.getElementById('map-tooltip');
@@ -726,9 +774,12 @@ export const StationMap = {
         const clientX = event.touches ? event.touches[0].clientX : event.clientX;
         const clientY = event.touches ? event.touches[0].clientY : event.clientY;
 
-        tooltip.textContent = stationName;
+        tooltip.textContent = this.labelText(stationName);
         tooltip.hidden = false;
-        tooltip.style.left = `${clientX - rect.left + 10}px`;
+        // Right of the cursor, but never past the right edge of the map container
+        const maxLeft = container.clientWidth - tooltip.offsetWidth - LABEL_MARGIN;
+        const left = Math.max(LABEL_MARGIN, Math.min(clientX - rect.left + 10, maxLeft));
+        tooltip.style.left = `${left}px`;
         tooltip.style.top = `${clientY - rect.top - 30}px`;
     },
 
@@ -738,31 +789,62 @@ export const StationMap = {
     },
 
     /**
-     * Show station label above the station dot.
-     * @param {string} stationName
+     * Show the station label for a tapped station dot or the user position arrow: above
+     * it, or below it where it would cover the other end of the line between the arrow
+     * and the closest station. It is moved sideways as needed to stay inside the map
+     * container.
+     * @param {string} stationName - Station name, or NEAREST_LOCATION for the arrow
      */
     showLabel(stationName) {
         const label = document.getElementById('station-label');
-        const sel = CSS.escape(stationName);
-        const dot = document.querySelector(`.station-dot[data-station="${sel}"]`)
-            || document.querySelector(`.user-dot[data-station="${sel}"]`);
-        if (!label || !dot) return;
+        const marker = this.markerOf(stationName);
+        if (!label || !marker) return;
 
         const svg = document.getElementById('station-map');
         const svgRect = svg.getBoundingClientRect();
         const container = document.querySelector('.map-container');
         const containerRect = container.getBoundingClientRect();
+        const { viewBox } = this.config;
+        const pxPerUnit = svgRect.width / viewBox.width;
+        /** Position of a point on the map, in px within the container */
+        const place = ({ x, y }) => ({
+            x: x * pxPerUnit + (svgRect.left - containerRect.left),
+            y: y * svgRect.height / viewBox.height + (svgRect.top - containerRect.top),
+        });
 
-        const cx = parseFloat(dot.getAttribute('cx'));
-        const cy = parseFloat(dot.getAttribute('cy'));
+        const coords = this.userCoords;
+        const user = coords && this.latLonToSvg(coords.lat, coords.lon);
+        const nearest = this.nearestStation && cachedStations?.[this.nearestStation];
+        const closest = nearest && this.latLonToSvg(nearest.lat, nearest.lon);
+        const isArrow = stationName === NEAREST_LOCATION;
+        const at = place(isArrow ? user : {
+            x: parseFloat(marker.getAttribute('cx')),
+            y: parseFloat(marker.getAttribute('cy')),
+        });
+        // How far the marker reaches beyond a ringed station dot, which the label clears
+        const extra = isArrow ? (USER_ARROW_REACH - RINGED_DOT_EDGE) * pxPerUnit : 0;
 
-        const x = (cx / this.config.viewBox.width) * svgRect.width + (svgRect.left - containerRect.left);
-        const y = (cy / this.config.viewBox.height) * svgRect.height + (svgRect.top - containerRect.top);
-
-        label.textContent = stationName === NEAREST_LOCATION ? this.getNearestLabel() : stationName;
+        label.textContent = this.labelText(stationName);
         label.hidden = false;
+
+        const height = label.offsetHeight;
+        const link = document.querySelector('.nearest-link');
+        const linkShown = link && link.getAttribute('display') !== 'none';
+        const other = !linkShown ? null
+            : isArrow ? closest
+            : stationName === this.nearestStation ? user : null;
+        let top = at.y - 35 - extra;
+        const below = at.y + 6 + RINGED_DOT_EDGE * pxPerUnit + extra;
+        if (other && place(other).y < at.y && below + height <= container.clientHeight) {
+            top = below;
+        }
+
+        // Centered on the marker (the label is moved left by half its width in CSS)
+        const half = label.offsetWidth / 2;
+        const x = Math.max(LABEL_MARGIN + half,
+            Math.min(at.x, container.clientWidth - LABEL_MARGIN - half));
         label.style.left = `${x}px`;
-        label.style.top = `${y - 35}px`;
+        label.style.top = `${top}px`;
     },
 
     /** Hide station label */
@@ -869,8 +951,7 @@ export const StationMap = {
             const nearest = map.updateHighlight(x, y);
 
             if (nearest) {
-                const label = nearest === NEAREST_LOCATION ? map.getNearestLabel() : nearest;
-                map.showTooltip(event, label);
+                map.showTooltip(event, nearest);
             } else {
                 map.hideTooltip();
             }
