@@ -7,7 +7,7 @@
 import {
     DATA_SOURCES, DATA_SOURCE, DEFAULT_SOURCE, setDataSource, saveSource,
     NEAREST_LOCATION, TYPEAHEAD_TIMEOUT_MS, cachedStations, setCachedStations,
-    getSelectedLocation, setSelectedLocation
+    getSelectedLocation, setSelectedLocation, getRecentStations, addRecentStation
 } from './config.js';
 import { Geolocation, findNearestStation } from './geo.js';
 import { log, warn } from './log.js';
@@ -146,9 +146,24 @@ export const OverlayHistory = {
 
 /**
  * LocationPicker - Handles the station selection dropdown.
+ *
+ * The dropdown lists, from the top:
+ * - "Najbliža", the station nearest to the user
+ * - "Izaberi na karti...", which opens the map
+ * - the recent stations: those the user chose most recently in the current source (see
+ *   getRecentStations()), in alphabetical order, leaving out any missing from the current
+ *   data. The section has no heading and is absent when there are none.
+ * - all stations, in alphabetical order, the recent ones included
+ * A thin rule follows the map entry and the recent stations. A station listed twice has
+ * the check mark in both places when selected.
+ *
+ * A station becomes recent when the user chooses it here or on the map (both go through
+ * select()), and when a source switch maps the selection to it (SourceSwitcher.commit()).
  */
 export const LocationPicker = {
     // --- State ---
+    /** Station names the dropdown was last populated with */
+    stationNames: null,
     /** Type-ahead search buffer */
     searchBuffer: '',
     /** Timer for clearing search buffer */
@@ -176,9 +191,12 @@ export const LocationPicker = {
         this.getDropdown().hidden = false;
         // Push state so Android back button closes dropdown instead of exiting app
         OverlayHistory.push({ dropdown: true });
-        // Scroll selected station into view
+        // Scroll selected station into view. A recent station is near the top, so the
+        // list is shown from the top, with the entries above it in view.
         const selected = this.getDropdown().querySelector('.location-option.selected');
-        if (selected) {
+        if (selected?.classList.contains('recent-option')) {
+            this.getDropdown().scrollTop = 0;
+        } else if (selected) {
             selected.scrollIntoView({ block: 'nearest' });
         }
     },
@@ -220,6 +238,7 @@ export const LocationPicker = {
      * @param {string[]} stationNames - Sorted list of station names
      */
     populate(stationNames) {
+        this.stationNames = stationNames;
         const dropdown = this.getDropdown();
         const currentValue = getSelectedLocation();
         const self = this;
@@ -266,10 +285,9 @@ export const LocationPicker = {
         mapOpt.addEventListener('click', () => self.openMap());
         dropdown.appendChild(mapOpt);
 
-        // Add all station options (including unavailable entries)
-        entries.forEach(entry => {
+        const addOption = (entry, extraClass = '') => {
             const opt = document.createElement('div');
-            let cls = 'location-option';
+            let cls = 'location-option' + extraClass;
             if (entry.selected) cls += ' selected';
             if (!entry.clickable) cls += ' unavailable';
             opt.className = cls;
@@ -280,7 +298,24 @@ export const LocationPicker = {
                 opt.addEventListener('click', () => self.select(entry.name));
             }
             dropdown.appendChild(opt);
-        });
+        };
+
+        // Add the recent stations that are in the current data, followed by a rule
+        const recent = getRecentStations()
+            .filter(name => stationNames.includes(name))
+            .sort(collator.compare);
+        recent.forEach(name => addOption(
+            { name, label: name, clickable: true, selected: name === currentValue },
+            ' recent-option'));
+        if (recent.length > 0) {
+            const rule = document.createElement('div');
+            rule.className = 'location-separator';
+            rule.setAttribute('role', 'separator');
+            dropdown.appendChild(rule);
+        }
+
+        // Add all station options (including unavailable entries)
+        entries.forEach(entry => addOption(entry));
     },
 
     /**
@@ -317,13 +352,19 @@ export const LocationPicker = {
     },
 
     /**
-     * Handle option selection.
+     * Handle a choice made in the dropdown or on the map.
      * @param {string} value - Station name or NEAREST_LOCATION
      */
     select(value) {
         setSelectedLocation(value);
+        addRecentStation(value);
         this.close();
-        this.updateSelection(value);
+        // Rebuild the list so that the recent stations include this one
+        if (this.stationNames) {
+            this.populate(this.stationNames);
+        } else {
+            this.updateSelection(value);
+        }
 
         // If selecting "Najbliža" without coords, retry geolocation
         // (user may have just enabled permissions in settings)
@@ -476,7 +517,8 @@ export const LocationPicker = {
  *
  * When switching sources, finds the nearest station in the new source:
  * - If "Najbliža" was selected: uses user's GPS to find nearest
- * - Otherwise: uses old station's coordinates to find nearest in new source
+ * - Otherwise: uses old station's coordinates to find nearest in new source, which also
+ *   becomes a recent station of the new source, so the place stays one tap away there
  */
 export const SourceSwitcher = {
     // --- Callbacks (set by app.js) ---
@@ -604,7 +646,10 @@ export const SourceSwitcher = {
         } else if (oldStation && isFinite(oldStation.lat) && isFinite(oldStation.lon)) {
             // Find station nearest to old station's coordinates
             const nearest = findNearestStation(cachedStations, oldStation.lat, oldStation.lon);
-            if (nearest) newLocation = nearest.name;
+            if (nearest) {
+                newLocation = nearest.name;
+                addRecentStation(newLocation);
+            }
         }
         if (newLocation !== oldLocation) {
             setSelectedLocation(newLocation);

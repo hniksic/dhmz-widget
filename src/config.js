@@ -430,6 +430,45 @@ export function getSelectedLocationCoords() {
 }
 
 // =============================================================================
+// RECENT STATIONS
+// =============================================================================
+
+/** Most stations kept in a source's list of recent stations */
+const MAX_RECENT_STATIONS = 4;
+
+/** LocalStorage key prefix for the recent stations; the source name follows it */
+const RECENT_STATIONS_KEY = 'recent-stations-';
+
+/**
+ * Get the stations the user chose most recently in a source, most recent first. Station
+ * names differ between the sources, so each source has its own list. A station missing
+ * from the current data stays in the list, so that it returns when the station does.
+ * @param {'dhmz' | 'pljusak'} [source=DATA_SOURCE]
+ * @returns {string[]}
+ */
+export function getRecentStations(source = DATA_SOURCE) {
+    try {
+        const list = JSON.parse(storageGet(RECENT_STATIONS_KEY + source));
+        if (Array.isArray(list)) return list.filter(name => typeof name === 'string');
+    } catch { /* ignore */ }
+    return [];
+}
+
+/**
+ * Record a station the user chose, making it the most recent one of its source. Beyond
+ * MAX_RECENT_STATIONS, the station chosen longest ago is dropped. "Najbliža" is not a
+ * station and is never recorded.
+ * @param {string} name - Station name or NEAREST_LOCATION
+ * @param {'dhmz' | 'pljusak'} [source=DATA_SOURCE]
+ */
+export function addRecentStation(name, source = DATA_SOURCE) {
+    if (name === NEAREST_LOCATION) return;
+    const list = [name, ...getRecentStations(source).filter(n => n !== name)];
+    storageSet(RECENT_STATIONS_KEY + source,
+        JSON.stringify(list.slice(0, MAX_RECENT_STATIONS)));
+}
+
+// =============================================================================
 // TYPE DEFINITIONS
 // =============================================================================
 

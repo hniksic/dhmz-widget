@@ -682,6 +682,17 @@ body {
     border-bottom: 1px solid var(--border-color);
 }
 
+/* Rule after the recent stations, drawn like the one after the map entry (the bottom
+   border of a box with the options' rounded corners). It is a separate element, a few
+   pixels below the last row, so that it stays clear of a selected row's background. */
+.location-separator {
+    height: 10px;
+    margin: -8px 0 6px;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 10px;
+    pointer-events: none;
+}
+
 .error {
     text-align: center;
     padding: 24px;
