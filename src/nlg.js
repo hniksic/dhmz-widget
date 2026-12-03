@@ -42,7 +42,10 @@
 /** Longest text offered, in characters; longer combinations are dropped. */
 export const MAX_LENGTH = 30;
 
-/** Neighbors and ranks only consider measurements at most this old (ms). */
+/**
+ * Neighbors, ranks and the rain shown on the map only consider measurements at most this
+ * old (ms).
+ */
 const FRESH_MS = 60 * 60 * 1000;
 
 /** Radius within which other stations count as the surroundings (km). */
@@ -374,6 +377,29 @@ function beaufortOf(windSpeed) {
     return BEAUFORT_LIMITS.filter(limit => windSpeed >= limit).length;
 }
 
+/** Whether the station's measurement is at most FRESH_MS old at `nowMs`. */
+export function isFresh(station, nowMs) {
+    return Boolean(station.measurementTime)
+        && Math.abs(nowMs - station.measurementTime.getTime()) <= FRESH_MS;
+}
+
+/** Least rain in the last hour that counts as rain (mm): one tip of most gauges. */
+export const RAIN_MIN_MM = 0.2;
+
+/**
+ * A single report of rain may come from a faulty gauge, so rain is only believed where
+ * another station within this distance reports it too (km).
+ */
+export const RAIN_CONFIRM_KM = 25;
+
+/**
+ * Whether the station reports rain in the last hour. A gauge under snow or ice says
+ * little, so only rain above freezing counts.
+ */
+export function reportsRain(station) {
+    return station.rain1h >= RAIN_MIN_MM && station.temperature > 1;
+}
+
 /**
  * Compares the station with the other stations: with those around it at a similar,
  * higher and lower elevation, and with all of them by rank.
@@ -390,12 +416,10 @@ function surroundings(station, stations, nowMs) {
         similarDiff: null, higherDiff: null, lowerDiff: null, rainNearby: false,
         coldRank: null, warmRank: null, windRank: null,
     };
-    const isFresh = s => s.measurementTime
-        && Math.abs(nowMs - s.measurementTime.getTime()) <= FRESH_MS;
-    if (!stations || !isFresh(station)) return result;
+    if (!stations || !isFresh(station, nowMs)) return result;
 
     const others = Object.values(stations).filter(s =>
-        s.name !== station.name && isFresh(s) && Number.isFinite(s.temperature));
+        s.name !== station.name && isFresh(s, nowMs) && Number.isFinite(s.temperature));
 
     if (others.length >= RANK_MIN_STATIONS) {
         const t = station.temperature;
@@ -411,9 +435,8 @@ function surroundings(station, stations, nowMs) {
         const km = nearbyDistance(station.lat, station.lon, s.lat, s.lon);
         if (km <= AROUND_KM) near.push({ s, km });
     }
-    // A gauge under snow or ice says little, so only rain above freezing counts.
     result.rainNearby = near.filter(({ s, km }) =>
-        km <= 25 && s.rain1h >= 0.2 && s.temperature > 1).length >= 2;
+        km <= RAIN_CONFIRM_KM && reportsRain(s)).length >= 2;
 
     const elevation = station.elevation;
     if (typeof elevation === 'number') {

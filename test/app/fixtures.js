@@ -81,7 +81,8 @@ export const PLJUSAK_STATIONS = [
  * Builds a pljusak.com page containing the `var podaci = [...]` array.
  * @param {Object} [opts]
  * @param {Array} [opts.stations] - Station objects shaped like PLJUSAK_STATIONS entries.
- *        A station may carry its own `time` (HH:MM:SS string) to override the default.
+ *        A station may carry its own `time` (HH:MM:SS string) to override the default,
+ *        and `rain1h`, its rain in the last hour in mm.
  * @param {Date} [opts.time] - Measurement time for stations without their own `time`
  *        (default: two minutes before T0)
  */
@@ -93,6 +94,8 @@ export function pljusakHtml({ stations = PLJUSAK_STATIONS, time } = {}) {
         s.time ?? defaultTime, '',
         String(s.temp), '0.1', String(s.pressure), String(s.trend), String(s.humidity),
         s.windDir, String(s.wind),
+        // Precipitation this month, today, in 24 hours and in the last hour
+        null, null, null, s.rain1h === undefined ? null : String(s.rain1h),
     ]);
     return `<html><head><script>
 var podaci = ${JSON.stringify(podaci)};

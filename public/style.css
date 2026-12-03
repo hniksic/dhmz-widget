@@ -39,6 +39,10 @@
     --temp-warm: #ffa23d;
     --temp-hot: #ff4438;
 
+    /* Rain halo behind the station dots */
+    --rain-halo: #56b6ff;
+    --rain-halo-opacity: 0.5;
+
     /* Accent colors */
     --accent-highlight: #ffdd57;
     --accent-user: #3b82f6;
@@ -96,6 +100,10 @@
         --temp-mild: #a39a90;
         --temp-warm: #ec8a12;
         --temp-hot: #d42a1c;
+
+        /* Rain halo */
+        --rain-halo: #2b8fe0;
+        --rain-halo-opacity: 0.4;
 
         /* Accent colors - slightly adjusted for light bg */
         --accent-highlight: #d97706;
@@ -323,6 +331,22 @@ body {
     stroke: var(--map-neighbor-stroke);
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
+}
+
+/* Halos behind the stations that measured rain in the last hour (see rainHalos() in
+   map.js). Where stations close together report rain, the halos merge into a region; the
+   opacity of the whole layer caps how strong the overlap gets. */
+#rain-halos {
+    opacity: var(--rain-halo-opacity);
+    pointer-events: none;
+}
+
+#rain-halo-gradient stop {
+    stop-color: var(--rain-halo);
+}
+
+.rain-halo {
+    fill: url(#rain-halo-gradient);
 }
 
 /* The fill of a station dot is its temperature (--dot-fill, set by map.js), so its

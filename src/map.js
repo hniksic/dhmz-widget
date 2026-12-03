@@ -9,6 +9,7 @@ import {
     getSelectedLocationCoords
 } from './config.js';
 import { Geolocation, findNearestStation, haversineDistance } from './geo.js';
+import { RAIN_CONFIRM_KM, RAIN_MIN_MM, isFresh, reportsRain } from './nlg.js';
 import { LocationPicker, SourceSwitcher, OverlayHistory } from './ui.js';
 
 // =============================================================================
@@ -69,6 +70,49 @@ function temperatureColor(t) {
 }
 
 // =============================================================================
+// RAIN HALOS
+// =============================================================================
+
+/** Rain in the last hour at which a halo reaches its full strength (mm). */
+const RAIN_FULL_MM = 4;
+
+/** Strength of the halo at the least rain that shows one (RAIN_MIN_MM), from 0 to 1. */
+const RAIN_FAINTEST = 0.4;
+
+/** Radius of a halo (km), up to RAIN_HALO_MAX_ZOOM. */
+const RAIN_HALO_KM = 18;
+
+/**
+ * Zoom up to which a halo keeps its size on the ground, so that a rain region keeps its
+ * shape. Zoomed in further, it keeps its size on the screen, like the dots, so that it
+ * does not cover the whole map.
+ */
+const RAIN_HALO_MAX_ZOOM = 3;
+
+/**
+ * The stations that show a rain halo on the map, with the strength of each halo (from
+ * RAIN_FAINTEST to 1, growing with the logarithm of the rain). A station shows one if its
+ * measurement is fresh and reportsRain(), and another such station within
+ * RAIN_CONFIRM_KM confirms it. This drops a faulty gauge, at the cost of also dropping a
+ * true isolated shower seen by a single station.
+ * @param {Object<string, StationData>} stations
+ * @param {number} nowMs - Current time
+ * @returns {Array<{station: StationData, strength: number}>}
+ */
+function rainHalos(stations, nowMs) {
+    const raining = Object.values(stations).filter(s =>
+        isFinite(s.lat) && isFinite(s.lon) && isFresh(s, nowMs) && reportsRain(s));
+    const confirmed = raining.filter(s => raining.some(other => other !== s
+        && haversineDistance(s.lat, s.lon, other.lat, other.lon) <= RAIN_CONFIRM_KM));
+    return confirmed.map(station => {
+        const share = Math.log(station.rain1h / RAIN_MIN_MM)
+            / Math.log(RAIN_FULL_MM / RAIN_MIN_MM);
+        const strength = RAIN_FAINTEST + (1 - RAIN_FAINTEST) * Math.min(1, share);
+        return { station, strength };
+    });
+}
+
+// =============================================================================
 // STATION MAP
 // =============================================================================
 
@@ -79,7 +123,8 @@ function temperatureColor(t) {
  * dot are shown by a larger size and a ring, since the fill is taken: the selected
  * station has a ring in the text color; a station highlighted by hover or a first tap,
  * and the station that the user location dot stands for, have one in the highlight
- * color.
+ * color. Behind the dots, a soft halo marks each station where rain fell in the last
+ * hour (rainHalos()).
  *
  * Interaction modes:
  * - Desktop: hover highlights nearest station + shows tooltip,
@@ -349,9 +394,27 @@ export const StationMap = {
         }
     },
 
+    /** Radius of a rain halo in SVG coordinates at the current zoom */
+    rainHaloRadius() {
+        const { bounds, viewBox } = this.config;
+        const kmPerUnit = (bounds.maxLat - bounds.minLat) * 111.2 / viewBox.height;
+        return RAIN_HALO_KM / kmPerUnit * Math.min(this.zoom.scale, RAIN_HALO_MAX_ZOOM);
+    },
+
     /** Update all circle positions based on current zoom (without recreating them) */
     updatePositions() {
         const self = this;
+
+        // Update rain halos
+        const haloRadius = this.rainHaloRadius();
+        document.querySelectorAll('.rain-halo').forEach(halo => {
+            const lat = parseFloat(halo.getAttribute('data-lat'));
+            const lon = parseFloat(halo.getAttribute('data-lon'));
+            const { x, y } = self.latLonToSvg(lat, lon);
+            halo.setAttribute('cx', x);
+            halo.setAttribute('cy', y);
+            halo.setAttribute('r', haloRadius);
+        });
 
         // Update station dots
         document.querySelectorAll('.station-dot').forEach(dot => {
@@ -385,6 +448,7 @@ export const StationMap = {
     renderStations() {
         const dotsGroup = document.getElementById('station-dots');
         const userGroup = document.getElementById('user-location');
+        const rainGroup = document.getElementById('rain-halos');
         if (!dotsGroup || !cachedStations) return;
 
         // Calculate zoom/pan bounds based on station positions
@@ -392,6 +456,18 @@ export const StationMap = {
 
         dotsGroup.innerHTML = '';
         userGroup.innerHTML = '';
+        rainGroup.innerHTML = '';
+
+        // Add rain halos
+        const haloRadius = this.rainHaloRadius();
+        for (const { station, strength } of rainHalos(cachedStations, Date.now())) {
+            const { x, y } = this.latLonToSvg(station.lat, station.lon);
+            rainGroup.appendChild(createSvgElement('circle', {
+                class: 'rain-halo', cx: x, cy: y, r: haloRadius,
+                opacity: strength.toFixed(2), 'data-station': station.name,
+                'data-lat': station.lat, 'data-lon': station.lon,
+            }));
+        }
 
         const selectedLocation = getSelectedLocation();
         const coords = Geolocation.coords;
@@ -1013,7 +1089,19 @@ export const StationMap = {
         svg.appendChild(neighborGroup);
         svg.appendChild(outlineGroup);
 
-        // Empty groups for dynamic content
+        // A rain halo is a soft disc, opaque in the middle and fading out to its edge
+        const defs = createSvgElement('defs');
+        const gradient = createSvgElement('radialGradient', { id: 'rain-halo-gradient' });
+        for (const [offset, opacity] of [[0, 1], [0.35, 0.8], [0.7, 0.3], [1, 0]]) {
+            gradient.appendChild(createSvgElement('stop', {
+                offset, 'stop-opacity': opacity,
+            }));
+        }
+        defs.appendChild(gradient);
+        svg.appendChild(defs);
+
+        // Empty groups for dynamic content; the rain halos go behind the station dots
+        svg.appendChild(createSvgElement('g', { id: 'rain-halos' }));
         svg.appendChild(createSvgElement('g', { id: 'station-dots' }));
         svg.appendChild(createSvgElement('g', { id: 'user-location' }));
 
