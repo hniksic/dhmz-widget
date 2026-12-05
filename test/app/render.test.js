@@ -33,8 +33,8 @@ function decisions(app) {
     return app.count('Displaying:') + app.count('Data unchanged, skipping render');
 }
 
-function openMeteoReply(code = 3) {
-    return { body: JSON.stringify({ current: { weather_code: code } }) };
+function openMeteoReply(code = 3, precipitation = undefined) {
+    return { body: JSON.stringify({ current: { weather_code: code, precipitation } }) };
 }
 
 const YRNO_FOUND = {
@@ -388,6 +388,22 @@ test('the pljusak condition line is set once per load', async () => {
     await app.settle();
     assert.equal(app.count('Weather: WMO 95'), 1);
     assert.equal(log.length, 1);
+});
+
+test('drizzle with the least amount Open-Meteo reports is taken for an overcast sky',
+    async () => {
+        const app = await startPljusak({
+            handlers: { openMeteo: () => openMeteoReply(53, 0.1) },
+        });
+        assert.equal(app.count('Weather: WMO 53 with 0.1 mm → cloudy'), 1);
+        assert.doesNotMatch(app.text('#condition'), /ki[šs]|rosulj|romin/i);
+    });
+
+test('control: drizzle with more precipitation behind it is kept', async () => {
+    const app = await startPljusak({
+        handlers: { openMeteo: () => openMeteoReply(53, 0.2) },
+    });
+    assert.equal(app.count('Weather: WMO 53 with 0.2 mm → drizzle'), 1);
 });
 
 test('without Open-Meteo the condition line is set once from the measured values',

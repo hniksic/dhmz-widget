@@ -125,6 +125,7 @@ const ADJ = {
     maglovit: adj('maglovit', 'maglovita', 'maglovito'),
     kišan: adj('kišan', 'kišna', 'kišno'),
     kišovit: adj('kišovit', 'kišovita', 'kišovito'),
+    vlažan: adj('vlažan', 'vlažna', 'vlažno'),
     snježan: adj('snježan', 'snježna', 'snježno'),
     olujan: adj('olujan', 'olujna', 'olujno'),
 
@@ -615,19 +616,22 @@ function precipitationFacet(ctx) {
         };
     }
 
+    // Drizzle is named as drizzle and never as rain, not even "sitna kiša", and no
+    // adverb stands for it, so "vlažno" only goes with the part of day.
     if (ctx.precip === 'drizzle') {
+        const drizzly = { advs: [], adjs: [ADJ.vlažan] };
         if (freezing) {
             return {
                 plain: ['Ledena rosulja', 'Rosulja koja se ledi', 'Poledica'],
-                heads: ['Ledena rosulja'], ...rainy, noun: null,
+                heads: ['Ledena rosulja'], ...drizzly, noun: null,
                 inTime: ['uz ledenu rosulju'],
             };
         }
         return {
-            plain: ['Rosulja', 'Sitna kiša', 'Kišica', 'Rominja', 'Sipi kiša', 'Kiša rominja',
-                    'Slaba kiša'],
-            heads: ['Rosulja', 'Sitna kiša', 'Rominja'], ...rainy, noun: noun('rosulja', 'f'),
-            inTime: ['uz rosulju', 'uz sitnu kišu'],
+            plain: ['Rosulja', 'Rominja', 'Rosi', 'Pada rosulja', 'Sipi rosulja',
+                    'Sivo, rosi'],
+            heads: ['Rosulja', 'Rominja', 'Rosi'], ...drizzly, noun: noun('rosulja', 'f'),
+            inTime: ['uz rosulju'],
         };
     }
 

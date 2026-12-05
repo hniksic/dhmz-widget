@@ -137,6 +137,30 @@ function parseWeatherCode(code) {
     return { category, intensity, freezing, hail, showers, mostly, rime };
 }
 
+/**
+ * Least precipitation the model must put in the current 15-minute interval (mm) for its
+ * drizzle or rain to be believed. Models report drizzle from the low stratus of a winter
+ * inversion when none reaches the ground, typically with 0.1 mm, the smallest amount
+ * Open-Meteo reports, so drizzle needs more than that. Rain needs any amount at all.
+ */
+const MIN_PRECIPITATION_MM = { drizzle: 0.2, rain: 0.1 };
+
+/**
+ * Turns the model's drizzle or rain into an overcast sky when the model puts too little
+ * precipitation behind it. Conditions without a precipitation amount are kept.
+ * @param {WeatherConditions} conditions
+ * @param {number|undefined} precipitation - Of the current 15-minute interval (mm)
+ * @returns {WeatherConditions}
+ */
+function dropUnlikelyPrecipitation(conditions, precipitation) {
+    const min = MIN_PRECIPITATION_MM[conditions.category];
+    if (min === undefined || typeof precipitation !== 'number' || precipitation >= min) {
+        return conditions;
+    }
+    return { ...conditions, category: 'cloudy', intensity: null, freezing: false,
+             showers: false };
+}
+
 // =============================================================================
 // PUBLIC API
 // =============================================================================
@@ -182,7 +206,7 @@ export async function fetchCurrentWeather(lat, lon) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${roundedLat}&longitude=${roundedLon}&current=weather_code`;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${roundedLat}&longitude=${roundedLon}&current=weather_code,precipitation`;
         const response = await fetch(url, { signal: controller.signal });
 
         if (!response.ok) {
@@ -197,8 +221,9 @@ export async function fetchCurrentWeather(lat, lon) {
             return null;
         }
 
-        const conditions = parseWeatherCode(code);
-        log('Weather: WMO', code, '→', conditions.category);
+        const precipitation = data.current.precipitation;
+        const conditions = dropUnlikelyPrecipitation(parseWeatherCode(code), precipitation);
+        log('Weather: WMO', code, 'with', precipitation, 'mm →', conditions.category);
 
         conditionsCache.set(cacheKey, { conditions, timestamp: Date.now() });
         return conditions;
