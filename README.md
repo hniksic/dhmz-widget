@@ -24,6 +24,11 @@ at vrijeme.hr. It updates hourly.
 **pljusak.com** data is fetched from [pljusak.com](https://pljusak.com/), a community
 network of amateur weather stations. It updates every 5–15 minutes.
 
+The station map uses a simplified version of [World Bank Official Boundaries][map],
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+[map]: https://datacatalog.worldbank.org/search/dataset/0038272/world-bank-official-boundaries
+
 ## Installation
 
 Visit the [live app](https://hniksic.github.io/dhmz-widget/index.html) and use your

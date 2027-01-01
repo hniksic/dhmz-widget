@@ -10,6 +10,7 @@ import {
 } from './config.js';
 import { Geolocation, findNearestStation, haversineDistance } from './geo.js';
 import { rainField } from './rain.js';
+import { outlinePaths } from './outlines.js';
 import { LocationPicker, SourceSwitcher, OverlayHistory, temperatureColor } from './ui.js';
 
 // =============================================================================
@@ -23,9 +24,6 @@ const PAN_MARGIN = 25;
 /** Limit the temporary change in marker size while pinching. */
 const PINCH_SCALE_LIMIT = 1.2;
 const SVG_NS = 'http://www.w3.org/2000/svg';
-
-import { outlinePaths } from './outlines.js';
-
 
 /** Helper to create SVG elements with attributes */
 function createSvgElement(tag, attrs = {}) {
@@ -565,7 +563,7 @@ export const StationMap = {
             `translate(${offset.x} ${offset.y})`);
         const { x, y, scale } = this.zoom;
         const transform = `scale(${scale}) translate(${-x}, ${-y})`;
-        for (const id of ['croatia-outline', 'neighbor-outlines', 'rain-field', 'station-dots']) {
+        for (const id of ['country-outlines', 'rain-field', 'station-dots']) {
             document.getElementById(id).setAttribute('transform', transform);
         }
         document.getElementById('station-dots').style.setProperty('--map-scale', scale);
@@ -1196,13 +1194,17 @@ export const StationMap = {
             preserveAspectRatio: 'xMidYMid meet'
         });
 
+        // Convert the integer paths to base map units inside the pan and zoom group.
         // Borders shared with Croatia belong to its filled path alone.
-        svg.appendChild(createSvgElement('path', {
-            id: 'neighbor-outlines', d: outlinePaths.neighbors,
+        const outlines = createSvgElement('g', { id: 'country-outlines' });
+        const transform = `scale(${outlinePaths.scale})`;
+        outlines.appendChild(createSvgElement('path', {
+            id: 'neighbor-outlines', d: outlinePaths.neighbors, transform,
         }));
-        svg.appendChild(createSvgElement('path', {
-            id: 'croatia-outline', d: outlinePaths.croatia,
+        outlines.appendChild(createSvgElement('path', {
+            id: 'croatia-outline', d: outlinePaths.croatia, transform,
         }));
+        svg.appendChild(outlines);
 
         addRainLayer(svg);
         svg.appendChild(createSvgElement('g', { id: 'station-dots' }));

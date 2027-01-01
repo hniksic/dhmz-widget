@@ -328,7 +328,7 @@ describe('what the map shows', () => {
         await app.settle();
         assert.equal(app.$('#rain-field image'), image);
         const transform = app.$('#rain-field').getAttribute('transform');
-        assert.equal(transform, app.$('#croatia-outline').getAttribute('transform'));
+        assert.equal(transform, app.$('#country-outlines').getAttribute('transform'));
         assert.equal(transform, app.$('#station-dots').getAttribute('transform'));
         assert.ok(parseFloat(transform.slice('scale('.length)) > 10);
 

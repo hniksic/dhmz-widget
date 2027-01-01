@@ -253,6 +253,14 @@ button:focus-visible, .actions a:focus-visible {
     text-wrap: balance;
 }
 
+#about p + p {
+    margin-top: 12px;
+}
+
+#about a {
+    color: var(--action-color);
+}
+
 #about div {
     display: flex;
     justify-content: space-between;

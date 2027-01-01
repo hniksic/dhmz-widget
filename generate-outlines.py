@@ -1,82 +1,129 @@
 # /// script
-# requires-python = ">=3.10,<3.15"
-# dependencies = ["shapely==2.1.2"]
+# requires-python = ">=3.11,<3.15"
+# dependencies = ["pyshp==3.2.1", "shapely==2.1.2"]
 # ///
-"""Regenerate the station map from Natural Earth 1:10m Admin 0 Countries (public domain)."""
+"""Regenerate the station map from World Bank Official Boundaries (CC BY 4.0)."""
 
-import json
+from hashlib import sha256
+from io import BytesIO
+from itertools import pairwise
 from pathlib import Path
-from urllib.request import urlopen
+from textwrap import wrap
+from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
+import shapefile
 import shapely as geo
 from shapely.geometry import shape
 
+# October 2026 Admin 0 shapefile, https://datacatalog.worldbank.org/search/dataset/0038272
 SOURCE = (
-    "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/"
-    "geojson/ne_10m_admin_0_countries.geojson"
+    "https://datacatalogfiles.worldbank.org/ddh-published/0038272/3/DR0095371/"
+    "World%20Bank%20Official%20Boundaries%20%28Shapefiles%29/"
+    "World%20Bank%20Official%20Boundaries%20-%20Admin%200.zip"
 )
+SHA256 = "3260ccb5956ed2593b091ed6831d9bd4314fcbde676c2fdf70d1958f5a124623"
+CODES = ["HRV", "SVN", "HUN", "BIH", "SRB", "MNE", "AUT", "ITA"]
+
+# One map unit spans about 5 km. Store integer steps of about 25 m in the SVG.
+GRID = 200
 
 
-def project(country):
-    # Match StationMap.latLonToBase and retain whole islands within the map's padding.
-    projected = geo.transform(
-        country, lambda xy: (xy - [13.2, 46.7]) * [100 / 6.4, -100 / 4.5]
+def project(geometry):
+    # Match StationMap.latLonToBase.
+    return geo.transform(
+        geometry, lambda xy: (xy - [13.2, 46.7]) * [100 / 6.4, -100 / 4.5]
     )
+
+
+def country_outline(country):
+    # Retain whole islands within the map's padding.
+    projected = project(country)
     area = geo.box(-50, -50, 150, 150)
     return geo.MultiPolygon([p for p in geo.get_parts(projected) if p.intersects(area)])
 
 
+def load_countries():
+    request = Request(SOURCE, headers={"User-Agent": "dhmz-widget/generate-outlines"})
+    with urlopen(request) as response:
+        data = response.read()
+    if sha256(data).hexdigest() != SHA256:
+        raise ValueError("Check the updated World Bank archive before regenerating")
+
+    # Read only the selected countries' geometries from the indexed shapefile.
+    with ZipFile(BytesIO(data)) as archive:
+        files = {
+            ext: BytesIO(archive.read(f"World Bank Official Boundaries - Admin 0.{ext}"))
+            for ext in ("shp", "shx", "dbf")
+        }
+    with shapefile.Reader(**files) as reader:
+        countries = {
+            record.ISO_A3: country_outline(shape(reader.shape(i)))
+            for i, record in enumerate(reader.records())
+            if record.ISO_A3 in CODES
+        }
+    return [countries[code] for code in CODES]
+
+
 def svg_path(lines):
-    # Borders that end at a junction must stay open. Only close actual rings.
+    # An absolute move starts each subpath. Relative lines keep the numbers small.
     rows = []
     for line in geo.get_parts(lines):
-        points = list(line.coords)
+        points = [(round(x * GRID), round(y * GRID)) for x, y in line.coords]
         if line.is_closed:
             points.pop()
-        row = ""
-        for i, (x, y) in enumerate(points):
-            command = "L" if i else "M"
-            if len(row) >= 75:
-                rows.append(row)
-                row = ""
-            row += f"{command}{x:g},{y:g}"
-        rows.append(row + ("Z" if line.is_closed else ""))
-    return "\n".join(rows)
+        x, y = points[0]
+        steps = " ".join(f"{u - x} {v - y}" for (x, y), (u, v) in pairwise(points))
+        # A minus sign separates SVG numbers on its own. Only close actual rings.
+        path = f"M{x} {y}l" + steps.replace(" -", "-") + ("Z" if line.is_closed else "")
+        rows.extend(wrap(path, width=76, break_long_words=False, break_on_hyphens=False))
+    # Let esbuild fold the strings so the line breaks don't cost download space.
+    return ' " +\n        "'.join(rows)
 
 
-with urlopen(SOURCE) as response:
-    features = {
-        f["properties"]["ISO_A2"]: f["geometry"] for f in json.load(response)["features"]
-    }
-
-codes = ["HR", "SI", "HU", "BA", "RS", "ME", "AT", "IT"]
-countries = [project(shape(features[code])) for code in codes]
+countries = load_countries()
+assert geo.coverage_is_valid(countries)
 
 # Simplify the whole coverage together so each shared edge keeps the same vertices
-# on both sides. Check that rounding for SVG hasn't introduced any crossings.
-assert geo.coverage_is_valid(countries)
-simplified = geo.coverage_simplify(countries, tolerance=0.08)
-rounded = geo.transform(simplified, lambda xy: xy.round(2))
+# on both sides. On small Croatian islands (under about 2.5 km²), a single lost
+# headland can put a station offshore. Keep their original vertices.
+simplified = geo.coverage_simplify(countries, tolerance=0.05)
+parts = []
+for original, reduced in zip(countries[0].geoms, simplified[0].geoms, strict=True):
+    assert original.intersects(reduced)
+    parts.append(original if original.area < 0.1 else reduced)
+simplified[0] = geo.MultiPolygon(parts)
+
+rounded = geo.transform(simplified, lambda xy: (xy * GRID).round() / GRID)
 assert geo.is_valid(rounded).all() and geo.coverage_is_valid(rounded)
 
-# Union dissolves duplicate segments. Croatia owns all its borders so they get
-# its stroke color, and the remaining linework can be drawn in one unfilled path.
+# Check the bay and station locations sensitive to coast and border detail.
+assert not rounded[0].contains(project(geo.Point(15.883, 43.731)))  # Šibenik Bay
+assert rounded[0].contains(project(geo.Point(15.5669, 43.8468)))  # Radelj
+assert rounded[0].contains(project(geo.Point(14.63, 45.59)))  # Parg-Čabar
+assert rounded[1].contains(project(geo.Point(15.2719, 45.5986)))  # Boršt, Slovenia
+
+# Croatia owns all its borders. Simplify the remaining lines more aggressively,
+# keeping their junctions with Croatia and checking for crossings.
 croatia = rounded[0].boundary
 borders = geo.union_all(geo.boundary(rounded))
-neighbors = geo.line_merge(borders - croatia)
+other = geo.line_merge(borders - croatia)
+neighbors = geo.simplify(other, tolerance=0.1)
+assert neighbors.is_simple
+assert (neighbors & croatia).equals(other & croatia)
 assert (neighbors & croatia).length == 0
-assert (neighbors | croatia).equals(borders)
 
 Path("src/outlines.js").write_text(f"""\
-// Natural Earth 1:10m, projected to the station map's 100 x 100 coordinate system.
+// Simplified from World Bank Official Boundaries (Admin 0), CC BY 4.0.
+// https://datacatalog.worldbank.org/search/dataset/0038272/world-bank-official-boundaries
+// https://creativecommons.org/licenses/by/4.0/
 // Regenerate with `uv run generate-outlines.py`.
 
 export const outlinePaths = {{
-    croatia: `
-{svg_path(croatia)}
-`,
-    neighbors: `
-{svg_path(neighbors)}
-`,
+    scale: {1 / GRID},
+    croatia:
+        "{svg_path(croatia)}",
+    neighbors:
+        "{svg_path(neighbors)}",
 }};
 """)
