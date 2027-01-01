@@ -59,7 +59,7 @@ async function renderSafely(forceRender = false) {
 const loads = new Map();
 
 /**
- * Dims the widget while a load whose result will be shown is in flight: a refresh of the
+ * Shows refresh activity for loads whose result will be shown: a refresh of the
  * current source, or the load of the source the user is switching to. A load the user
  * has abandoned by switching back does not count.
  */
@@ -209,7 +209,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Tap on conditions to refresh (always fetches, no throttle)
-document.getElementById('condition-container').addEventListener('click', () => {
+document.getElementById('refresh').addEventListener('click', () => {
     fetchWeatherData({ forceRender: true });
 });
 

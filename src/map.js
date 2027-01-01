@@ -10,12 +10,14 @@ import {
 } from './config.js';
 import { Geolocation, findNearestStation, haversineDistance } from './geo.js';
 import { RAIN_CONFIRM_KM, RAIN_MIN_MM, isFresh, reportsRain } from './nlg.js';
-import { LocationPicker, SourceSwitcher, OverlayHistory } from './ui.js';
+import { LocationPicker, SourceSwitcher, OverlayHistory, temperatureColor } from './ui.js';
 
 // =============================================================================
 // SVG MAP OUTLINE
 // =============================================================================
 
+// The country outlines are in a fixed square coordinate system.
+const MAP_SIZE = 100;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 import { outlinePaths } from './outlines.js';
@@ -28,45 +30,6 @@ function createSvgElement(tag, attrs = {}) {
         el.setAttribute(key, value);
     }
     return el;
-}
-
-// =============================================================================
-// TEMPERATURE SCALE
-// =============================================================================
-
-/**
- * Fixed scale on which the station dots are colored by temperature, so that a color
- * means the same temperature on every day: blue for frost and cold, neutral around 12 °C,
- * orange and red for heat. It has no green, so it stays readable with red-green color
- * blindness. Each stop names a CSS variable that style.css sets per theme. Between two
- * stops the color is mixed in Oklab; beyond the ends it stays at the end color.
- */
-const TEMPERATURE_STOPS = [
-    [-10, '--temp-frost'],
-    [0, '--temp-cold'],
-    [12, '--temp-mild'],
-    [24, '--temp-warm'],
-    [35, '--temp-hot'],
-];
-
-/**
- * CSS color of a station dot at the given temperature.
- * @param {number} t - Temperature in °C
- * @returns {string} e.g. "color-mix(in oklab, var(--temp-warm) 25%, var(--temp-mild))"
- */
-function temperatureColor(t) {
-    const [lowest, lowestColor] = TEMPERATURE_STOPS[0];
-    if (t <= lowest) return `var(${lowestColor})`;
-    for (let i = 1; i < TEMPERATURE_STOPS.length; i++) {
-        const [upper, upperColor] = TEMPERATURE_STOPS[i];
-        if (t < upper) {
-            const [lower, lowerColor] = TEMPERATURE_STOPS[i - 1];
-            const share = Math.round((t - lower) / (upper - lower) * 100);
-            return `color-mix(in oklab, var(${upperColor}) ${share}%, `
-                + `var(${lowerColor}))`;
-        }
-    }
-    return `var(${TEMPERATURE_STOPS.at(-1)[1]})`;
 }
 
 // =============================================================================
@@ -117,7 +80,8 @@ function rainHalos(stations, nowMs) {
  * Overlapping halos bring out the same pattern more strongly, so a cluster of
  * stations doesn't pile up streaks. Only the mask changes with pan and zoom.
  */
-function addRainLayer(svg, width, height) {
+function addRainLayer(svg) {
+    const width = '100%', height = '100%';
     const defs = createSvgElement('defs');
     const gradient = createSvgElement('radialGradient', { id: 'rain-halo-gradient' });
     for (const [offset, opacity] of [[0, 1], [0.35, 0.8], [0.7, 0.3], [1, 0]]) {
@@ -154,7 +118,7 @@ function addRainLayer(svg, width, height) {
 // =============================================================================
 // USER POSITION
 // =============================================================================
-// All sizes are in map units (the SVG viewBox is 100 units wide), and like the station
+// All sizes are in map units (100 on the shorter side), and like the station
 // dots they keep their size on the screen at every zoom.
 
 /** Arrowhead pointing up that marks the user's position, around the position at 0,0. */
@@ -241,8 +205,8 @@ function fitLabel(el) {
 export const StationMap = {
     // --- Configuration ---
     config: {
-        /** SVG viewBox dimensions (matches path coordinate system) */
-        viewBox: { width: 100, height: 100 },
+        /** Visible map area in SVG units. The path data always occupies 100 x 100. */
+        viewBox: { width: MAP_SIZE, height: MAP_SIZE },
         /** Croatia lat/lon bounding box (with padding) */
         bounds: { minLon: 13.2, maxLon: 19.6, minLat: 42.2, maxLat: 46.7 },
         /** Snap distance for station selection (km) at zoom level 1 */
@@ -302,10 +266,10 @@ export const StationMap = {
      * @returns {{x: number, y: number}}
      */
     latLonToBase(lat, lon) {
-        const { bounds, viewBox } = this.config;
+        const { bounds } = this.config;
         return {
-            x: (lon - bounds.minLon) / (bounds.maxLon - bounds.minLon) * viewBox.width,
-            y: (bounds.maxLat - lat) / (bounds.maxLat - bounds.minLat) * viewBox.height
+            x: (lon - bounds.minLon) / (bounds.maxLon - bounds.minLon) * MAP_SIZE,
+            y: (bounds.maxLat - lat) / (bounds.maxLat - bounds.minLat) * MAP_SIZE
         };
     },
 
@@ -330,12 +294,12 @@ export const StationMap = {
      * @returns {{lat: number, lon: number}}
      */
     svgToLatLon(x, y) {
-        const { bounds, viewBox } = this.config;
+        const { bounds } = this.config;
         const baseX = x / this.zoom.scale + this.zoom.x;
         const baseY = y / this.zoom.scale + this.zoom.y;
         return {
-            lon: (baseX / viewBox.width) * (bounds.maxLon - bounds.minLon) + bounds.minLon,
-            lat: bounds.maxLat - (baseY / viewBox.height) * (bounds.maxLat - bounds.minLat)
+            lon: (baseX / MAP_SIZE) * (bounds.maxLon - bounds.minLon) + bounds.minLon,
+            lat: bounds.maxLat - (baseY / MAP_SIZE) * (bounds.maxLat - bounds.minLat)
         };
     },
 
@@ -356,10 +320,29 @@ export const StationMap = {
     },
 
     // --- Core Operations ---
+    /**
+     * Match the viewBox to the screen without stretching the geography. The shorter
+     * side fits the outline square at scale 1. Keep the center fixed on rotation.
+     */
+    sizeViewport() {
+        const svg = document.getElementById('station-map');
+        const rect = svg.getBoundingClientRect();
+        const side = Math.min(rect.width, rect.height);
+        if (!side) return;
+
+        const width = MAP_SIZE * rect.width / side;
+        const height = MAP_SIZE * rect.height / side;
+        const { viewBox } = this.config;
+        this.zoom.x += (viewBox.width - width) / (2 * this.zoom.scale);
+        this.zoom.y += (viewBox.height - height) / (2 * this.zoom.scale);
+        this.config.viewBox = { width, height };
+        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    },
+
     /** Clamp pan to keep stations reachable (center when zoomed out beyond content) */
     clampPan() {
         const { viewBox } = this.config;
-        const bounds = this.panBounds || { minX: 0, minY: 0, maxX: viewBox.width, maxY: viewBox.height };
+        const bounds = this.panBounds || { minX: 0, minY: 0, maxX: MAP_SIZE, maxY: MAP_SIZE };
 
         const visibleWidth = viewBox.width / this.zoom.scale;
         const visibleHeight = viewBox.height / this.zoom.scale;
@@ -450,8 +433,8 @@ export const StationMap = {
         this.panBounds = {
             minX: Math.min(0, topLeft.x),
             minY: Math.min(0, topLeft.y),
-            maxX: Math.max(viewBox.width, bottomRight.x),
-            maxY: Math.max(viewBox.height, bottomRight.y)
+            maxX: Math.max(MAP_SIZE, bottomRight.x),
+            maxY: Math.max(MAP_SIZE, bottomRight.y)
         };
 
         // Calculate required zoom to fit all stations
@@ -506,8 +489,8 @@ export const StationMap = {
 
     /** Radius of a rain halo in SVG coordinates at the current zoom */
     rainHaloRadius() {
-        const { bounds, viewBox } = this.config;
-        const kmPerUnit = (bounds.maxLat - bounds.minLat) * 111.2 / viewBox.height;
+        const { bounds } = this.config;
+        const kmPerUnit = (bounds.maxLat - bounds.minLat) * 111.2 / MAP_SIZE;
         return RAIN_HALO_KM / kmPerUnit * Math.min(this.zoom.scale, RAIN_HALO_MAX_ZOOM);
     },
 
@@ -916,7 +899,7 @@ export const StationMap = {
             : stationName === this.nearestStation ? user : null;
         let top = at.y - 35 - extra;
         const below = at.y + 6 + RINGED_DOT_EDGE * pxPerUnit + extra;
-        if (other && place(other).y < at.y && below + height <= container.clientHeight) {
+        if ((top < 0 || (other && place(other).y < at.y)) && below + height <= container.clientHeight) {
             top = below;
         }
 
@@ -945,6 +928,8 @@ export const StationMap = {
      *        instead of pushing. Used when transitioning from dropdown to map.
      */
     openModal(replaceState = false) {
+        document.getElementById('map-modal').hidden = false;
+        this.sizeViewport();
         this.renderStations();
         const currentSelection = getSelectedLocation();
         if (this.acknowledgedSelection !== null &&
@@ -959,7 +944,6 @@ export const StationMap = {
         }
         this.acknowledgedSelection = currentSelection;
         this.updatePositions();
-        document.getElementById('map-modal').hidden = false;
         // Push/replace state so Android back button closes modal instead of exiting app
         OverlayHistory.push({ mapModal: true }, replaceState);
     },
@@ -1251,7 +1235,7 @@ export const StationMap = {
         svg.appendChild(neighborGroup);
         svg.appendChild(outlineGroup);
 
-        addRainLayer(svg, width, height);
+        addRainLayer(svg);
         svg.appendChild(createSvgElement('g', { id: 'station-dots' }));
         svg.appendChild(createSvgElement('g', { id: 'user-location' }));
 
@@ -1285,6 +1269,15 @@ export const StationMap = {
         }, { passive: false });
         svg.addEventListener('touchend', (e) => self.touch.onEnd(e));
         svg.addEventListener('touchcancel', (e) => self.touch.onCancel(e));
+
+        window.addEventListener('resize', () => {
+            if (!self.isOpen()) return;
+            self.sizeViewport();
+            self.calculateBoundsFromStations();
+            self.zoom.scale = Math.max(self.config.minZoom, self.zoom.scale);
+            self.clampPan();
+            self.updatePositions();
+        });
 
         // Modal events
         closeBtn.addEventListener('click', () => self.closeModal());

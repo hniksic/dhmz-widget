@@ -7,12 +7,12 @@ A PWA that displays current measured weather data from Croatian weather stations
 ## Features
 
 - Current temperature, humidity, pressure, and wind from weather stations
-- Two switchable data sources (toggle in the top-left corner):
+- Two switchable data sources (toggle at the bottom left):
   - **DHMZ** — official Croatian Meteorological Service stations
   - **pljusak.com** — amateur weather station network covering Croatia, Slovenia,
     Bosnia, and surrounding regions
 - Auto-selects nearest station using GPS
-- Manual station selection from dropdown or interactive map
+- Manual station selection by tapping the station name or opening the map
 - Displays actual measured values, not forecasts
 - Installable as a PWA on mobile devices
 

@@ -2,7 +2,7 @@
 <html lang="hr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>DHMZ Vrijeme</title>
 
     <!-- PWA support -->
@@ -10,7 +10,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Vrijeme">
-    <meta name="theme-color" content="#1a1a2e">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#c1dbf7">
+    <meta name="theme-color" content="#211729">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="icon-192.png">
@@ -21,8 +22,11 @@
     <div class="widget refreshing" id="widget">
         <!-- Error state (hidden by default) -->
         <div class="error" id="error" hidden>
-            <div class="error-icon">⚠️</div>
+            <svg class="error-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><path d="M12 7v6 M12 17v.1"/>
+            </svg>
             <p id="error-message"></p>
+            <button class="retry-btn" id="error-location" hidden>Odaberi stanicu</button>
             <button class="retry-btn" onclick="location.reload()">Pokušaj ponovo</button>
         </div>
 
@@ -34,49 +38,66 @@
 
         <!-- Weather display (visible by default to prevent layout flash) -->
         <div id="weather">
-            <div class="header">
-                <h1 id="title">Zagreb</h1>
-            </div>
+            <h1 class="header">
+                <button id="location-trigger" aria-haspopup="listbox" aria-expanded="false"
+                        aria-controls="location-dropdown">
+                    <span class="station-name">
+                        <span id="title">Zagreb</span>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                    </span>
+                    <span id="station-subtitle" hidden><span id="subtitle-value"></span></span>
+                    <span id="distance-warning" hidden><span id="distance-value"></span> km</span>
+                </button>
+            </h1>
 
-            <div class="temperature-display">
+            <div class="reading">
                 <div class="temperature-value">
                     <span id="temperature">—</span><span class="unit">°C</span>
                 </div>
-            </div>
-
-            <div class="station-info">
-                <span id="time">&nbsp;</span><span class="info-separator" id="station-subtitle" hidden> · <span id="subtitle-value"></span></span><span class="info-separator" id="distance-warning" hidden> · <span id="distance-value"></span> km</span><span class="info-separator" id="feels-like" hidden> · osjet&nbsp;<span id="feels-like-value"></span>°</span>
-            </div>
-
-            <div class="weather-condition" id="condition-container">
-                <span id="condition">&nbsp;</span>
+                <div id="feels-like" hidden>Osjet <span id="feels-like-value"></span>°</div>
+                <button id="refresh" aria-label="Osvježi mjerenje" aria-describedby="condition time">
+                    <span id="condition-container"><span id="condition">&nbsp;</span></span>
+                    <span class="measurement">
+                        <span id="time" hidden></span>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v6h-6 M20 11a8 8 0 1 0-2 6"/></svg>
+                    </span>
+                </button>
             </div>
 
             <div class="details" id="details">
                 <div class="detail-item empty" id="humidity-container">
                     <div class="detail-label">Vlažnost</div>
-                    <div class="detail-value"><span id="humidity"></span>%</div>
+                    <div class="detail-value"><span id="humidity"></span><small> %</small></div>
                 </div>
                 <div class="detail-item empty" id="pressure-container">
-                    <div class="detail-label">Tlak <span id="pressure-trend" class="trend"></span></div>
+                    <div class="detail-label">Tlak <span id="pressure-trend"></span></div>
                     <!-- Unit intentionally omitted - value is obviously hPa -->
-                    <div class="detail-value"><span id="pressure"></span></div>
+                    <div class="detail-value" id="pressure"></div>
                 </div>
                 <div class="detail-item empty" id="wind-container">
-                    <div class="detail-label">Vjetar</div>
-                    <div class="detail-value"><span id="wind"></span></div>
+                    <div class="detail-label">Vjetar<span id="wind-direction"></span></div>
+                    <div class="detail-value"><span id="wind"></span><small> m/s</small></div>
                 </div>
             </div>
         </div>
 
-        <div class="source-switcher" id="source-switcher">
-            <button class="source-trigger" id="source-trigger" aria-label="Promijeni izvor podataka"></button>
-        </div>
+        <footer class="actions">
+            <button id="source-trigger" aria-label="Promijeni izvor podataka"
+                    aria-describedby="source-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path
+                    d="M3 8h17l-4-4M21 16H4l4 4"/></svg><span id="source-label"></span></button>
+            <button id="map-trigger">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15M15 6v15"/></svg>
+                Karta
+            </button>
+            <a id="forecast-link" href="https://www.yr.no/en" target="_blank" rel="noopener" aria-label="Prognoza na yr.no">
+                yr.no
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+            </a>
+        </footer>
 
         <div class="location-picker" id="location-picker">
-            <button class="map-trigger" id="map-trigger" aria-label="Otvori kartu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="3.5" ry="9"/><path d="M3 12h18"/><path d="M4.5 7h15M4.5 17h15"/></svg></button>
-            <button class="location-trigger" id="location-trigger" aria-label="Odaberi lokaciju" aria-haspopup="listbox"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3l5 4 5-4"/></svg></button>
-            <div class="location-dropdown" id="location-dropdown" role="listbox" hidden></div>
+            <div class="location-dropdown" id="location-dropdown" role="listbox" aria-label="Odaberi stanicu" hidden></div>
+            <button id="picker-backdrop" aria-label="Zatvori popis stanica"></button>
         </div>
 
         <!-- Toast notification for transient errors -->
@@ -84,8 +105,6 @@
             <span id="toast-message"></span>
             <button class="toast-dismiss" id="toast-dismiss" aria-label="Zatvori">✕</button>
         </div>
-
-        <a class="forecast-link" id="forecast-link" href="https://www.yr.no/en" target="_blank" rel="noopener" aria-label="Prognoza na yr.no">prognoza · yr.no</a>
     </div>
 
     <div class="map-modal" id="map-modal" hidden>

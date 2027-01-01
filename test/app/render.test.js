@@ -75,14 +75,16 @@ test('pljusak details do not wait for Open-Meteo', async () => {
     assert.ok(!app.hasClass('#pressure-container', 'empty'));
     assert.ok(!app.hasClass('#wind-container', 'empty'));
     assert.equal(app.text('#humidity'), '78');
-    assert.equal(app.text('#wind'), '1.8 m/s NE');
+    assert.equal(app.text('#wind'), '1.8');
+    assert.equal(app.text('#wind-direction'), 'NE');
     assert.ok(app.visible('#forecast-link'));
 
     // The answer changes none of that.
     openMeteo.open();
     await app.settle();
     assert.equal(app.text('#humidity'), '78');
-    assert.equal(app.text('#wind'), '1.8 m/s NE');
+    assert.equal(app.text('#wind'), '1.8');
+    assert.equal(app.text('#wind-direction'), 'NE');
 });
 
 test('a stale render does not overwrite a newer one', async () => {
@@ -121,7 +123,8 @@ test('a stale render does not overwrite a newer one', async () => {
     assert.equal(app.text('#temperature'), '14.4');
     assert.equal(app.text('#humidity'), '60');
     assert.equal(app.text('#pressure'), '1013');
-    assert.equal(app.text('#wind'), '4.2 m/s SE');
+    assert.equal(app.text('#wind'), '4.2');
+    assert.equal(app.text('#wind-direction'), 'SE');
     assert.ok(app.visible('#forecast-link'));
 });
 
@@ -150,6 +153,13 @@ test('an error shown while a render waits for Open-Meteo stays up', async () => 
     assert.ok(app.visible('#error'));
     assert.ok(!app.visible('#weather'));
     assert.equal(app.text('#condition'), conditionBefore);
+
+    // The usual station button is hidden along with the weather.
+    assert.ok(app.visible('#error-location'));
+    await app.click('#error-location');
+    await app.click('.location-option[data-value="Split, Žnjan"]');
+    assert.ok(app.visible('#weather'));
+    assert.equal(app.text('#title'), 'Split');
 });
 
 test('control: switching stations after X finished shows Y consistently', async () => {
@@ -163,7 +173,8 @@ test('control: switching stations after X finished shows Y consistently', async 
     assert.equal(app.text('#temperature'), '14.4');
     assert.equal(app.text('#humidity'), '60');
     assert.equal(app.text('#pressure'), '1013');
-    assert.equal(app.text('#wind'), '4.2 m/s SE');
+    assert.equal(app.text('#wind'), '4.2');
+    assert.equal(app.text('#wind-direction'), 'SE');
     assert.ok(app.visible('#forecast-link'));
 });
 

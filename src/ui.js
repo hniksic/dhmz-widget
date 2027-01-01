@@ -32,6 +32,45 @@ export function setText(id, text) {
 }
 
 // =============================================================================
+// TEMPERATURE SCALE
+// =============================================================================
+
+/**
+ * The widget background and station dots use a fixed temperature scale so that a color
+ * means the same temperature on every day: blue for frost and cold, neutral around 12 °C,
+ * orange and red for heat. It has no green, so it stays readable with red-green color
+ * blindness. Each stop names a CSS variable that style.css sets per theme. Between two
+ * stops the color is mixed in Oklab; beyond the ends it stays at the end color.
+ */
+const TEMPERATURE_STOPS = [
+    [-10, '--temp-frost'],
+    [0, '--temp-cold'],
+    [12, '--temp-mild'],
+    [24, '--temp-warm'],
+    [35, '--temp-hot'],
+];
+
+/**
+ * CSS color for a temperature on the station map and in the widget background.
+ * @param {number} t - Temperature in °C
+ * @returns {string} e.g. "color-mix(in oklab, var(--temp-warm) 25%, var(--temp-mild))"
+ */
+export function temperatureColor(t) {
+    const [lowest, lowestColor] = TEMPERATURE_STOPS[0];
+    if (t <= lowest) return `var(${lowestColor})`;
+    for (let i = 1; i < TEMPERATURE_STOPS.length; i++) {
+        const [upper, upperColor] = TEMPERATURE_STOPS[i];
+        if (t < upper) {
+            const [lower, lowerColor] = TEMPERATURE_STOPS[i - 1];
+            const share = Math.round((t - lower) / (upper - lower) * 100);
+            return `color-mix(in oklab, var(${upperColor}) ${share}%, `
+                + `var(${lowerColor}))`;
+        }
+    }
+    return `var(${TEMPERATURE_STOPS.at(-1)[1]})`;
+}
+
+// =============================================================================
 // TOAST NOTIFICATIONS
 // =============================================================================
 
@@ -189,6 +228,7 @@ export const LocationPicker = {
 
     open() {
         this.getDropdown().hidden = false;
+        document.getElementById('location-trigger').setAttribute('aria-expanded', 'true');
         // Push state so Android back button closes dropdown instead of exiting app
         OverlayHistory.push({ dropdown: true });
         // Scroll selected station into view. A recent station is near the top, so the
@@ -209,6 +249,7 @@ export const LocationPicker = {
     close(popHistory = true) {
         if (!this.isOpen()) return;
         this.getDropdown().hidden = true;
+        document.getElementById('location-trigger').setAttribute('aria-expanded', 'false');
         if (popHistory) OverlayHistory.pop();
     },
 
@@ -464,11 +505,12 @@ export const LocationPicker = {
             self.openMap();
         });
 
-        // Toggle on trigger click
-        document.getElementById('location-trigger').addEventListener('click', (e) => {
-            e.stopPropagation();
-            self.toggle();
-        });
+        for (const id of ['location-trigger', 'error-location']) {
+            document.getElementById(id).addEventListener('click', (e) => {
+                e.stopPropagation();
+                self.toggle();
+            });
+        }
 
         // Cancel button opens dropdown for manual selection. Propagation is stopped so
         // the outside-click handler below doesn't close the dropdown in the same click.
@@ -481,7 +523,7 @@ export const LocationPicker = {
 
         // Close when clicking outside
         document.addEventListener('click', (e) => {
-            if (!e.target.closest('.location-picker')) {
+            if (!e.target.closest('.location-dropdown')) {
                 self.close();
             }
         });
@@ -501,7 +543,7 @@ export const LocationPicker = {
  *
  * A switch is committed only once the new source's data has loaded:
  * 1. Toggling records the other source as `pendingSource` and shows its label on the
- *    buttons, while the current source's data stays on screen (dimmed while loading).
+ *    buttons, while the current source's data stays on screen.
  * 2. When the load succeeds, the new source becomes current: its data replaces the old,
  *    the choice is saved and reflected in the URL, the selection is mapped to the new
  *    source (see below), and the station is rendered.
@@ -541,7 +583,7 @@ export const SourceSwitcher = {
     /** Update button labels to show the pending source, else the current one */
     updateLabel() {
         const label = DATA_SOURCES[this.pendingSource ?? DATA_SOURCE].label;
-        const btn = document.getElementById('source-trigger');
+        const btn = document.getElementById('source-label');
         if (btn) btn.textContent = label;
         const mapBtn = document.getElementById('map-source');
         if (mapBtn) mapBtn.textContent = label;

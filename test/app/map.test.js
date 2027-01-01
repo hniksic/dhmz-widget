@@ -3,8 +3,7 @@
  *
  * Touch sequences are dispatched as synthetic touch events on the map's SVG element,
  * which reach the same listeners that real touches do. jsdom has no layout, so every
- * element is given the same 400x400 box at the origin, which is all the map's coordinate
- * conversion needs.
+ * element defaults to a 400x400 box at the origin.
  */
 
 import { test, describe } from 'node:test';
@@ -18,7 +17,7 @@ import {
 // =============================================================================
 
 const SIZE = 400;
-/** Side of the map's SVG viewBox (StationMap.config.viewBox). */
+/** Shorter side of the SVG viewBox, in map units. */
 const VIEW_BOX = 100;
 
 /** Gives every element the same SIZE x SIZE box at the origin. */
@@ -131,6 +130,28 @@ async function tapLabel(app, station) {
 // =============================================================================
 // TESTS
 // =============================================================================
+
+test('rotating a phone keeps the map centered and taps aligned with the dots', async () => {
+    const app = await openMap();
+    const svg = app.$('#station-map');
+    const station = 'Split-Marjan';
+    const { x, y } = dotCenter(app, station);
+    const resize = (width, height) => {
+        svg.getBoundingClientRect = () => ({ left: 0, top: 0, width, height });
+        app.window.dispatchEvent(new app.window.Event('resize'));
+    };
+
+    resize(SIZE, 2 * SIZE);
+    assert.equal(svg.getAttribute('viewBox'), '0 0 100 200');
+    await tap(app, { x, y: y + SIZE / 2 });
+    assertTapped(app, station);
+
+    resize(2 * SIZE, SIZE);
+    assert.equal(svg.getAttribute('viewBox'), '0 0 200 100');
+    await tap(app, { x: x + SIZE / 2, y });
+    assert.ok(!app.visible('#map-modal'));
+    assert.equal(app.text('#title'), 'Split');
+});
 
 describe('an interrupted touch gesture does not swallow the next tap', () => {
     test('control: a tap on a station highlights it', async () => {

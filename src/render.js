@@ -15,7 +15,7 @@ import {
     Geolocation, getStationForLocation, findNearestStation, getYrnoForecastUrl,
     getYrnoRetryFallbackUrl
 } from './geo.js';
-import { hide, show, setText, LocationPicker } from './ui.js';
+import { hide, show, setText, LocationPicker, temperatureColor } from './ui.js';
 import { fetchCurrentWeather } from './current-weather.js';
 import { generateWeatherDescription, feelsLike } from './nlg.js';
 
@@ -134,6 +134,7 @@ function renderMeasurementTime(measurementTime) {
 
     timeEl.textContent = formattedTime;
     timeEl.classList.toggle('stale', isStale);
+    timeEl.classList.toggle('has-time', !!formattedTime && formattedTime !== 'staro');
     timeEl.hidden = !formattedTime;
 }
 
@@ -194,7 +195,11 @@ async function render(station, distance) {
     // Parse station name for city stations (e.g., "Zagreb-Grič" -> "Zagreb" + "Grič")
     const { title, subtitle } = parseStationName(station.name);
     setText('title', title);
-    setText('temperature', station.temperature.toFixed(1));
+    const temperature = station.temperature.toFixed(1);
+    setText('temperature', temperature);
+    document.getElementById('widget').style.setProperty(
+        '--temperature-color', temperatureColor(station.temperature));
+    document.getElementById('temperature').classList.toggle('long', temperature.length > 4);
 
     renderMeasurementTime(station.measurementTime);
 
@@ -246,8 +251,9 @@ async function render(station, distance) {
     }
 
     if (station.windSpeed !== null && station.windSpeed > 0) {
-        const dir = (station.windDirection && station.windDirection !== 'C') ? ` ${station.windDirection}` : '';
-        setText('wind', `${station.windSpeed} m/s${dir}`);
+        const dir = station.windDirection;
+        setText('wind-direction', dir && dir !== 'C' ? dir : '');
+        setText('wind', station.windSpeed);
         document.getElementById('wind-container').classList.remove('empty');
     }
 
@@ -313,6 +319,7 @@ export function renderError(message) {
     forgetRenderedStation();
     hide('weather');
     hide('status');
+    document.getElementById('error-location').hidden = !LocationPicker.stationNames;
     setText('error-message', message);
     show('error');
 }
