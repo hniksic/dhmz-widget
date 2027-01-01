@@ -497,14 +497,14 @@ button:focus-visible, .actions a:focus-visible {
     overflow: hidden;
 }
 
-#croatia-outline path {
+#croatia-outline {
     fill: var(--map-fill);
     stroke: var(--map-stroke);
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
 }
 
-#neighbor-outlines path {
+#neighbor-outlines {
     fill: none;
     stroke: var(--map-neighbor-stroke);
     stroke-width: 1;

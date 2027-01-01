@@ -1133,7 +1133,7 @@ export const StationMap = {
 
     // --- Initialization ---
     /** Create the SVG element and its structure */
-    createSvg(outlinePaths) {
+    createSvg() {
         const container = document.getElementById('map-content');
 
         // Create main SVG element
@@ -1144,28 +1144,13 @@ export const StationMap = {
             preserveAspectRatio: 'xMidYMid meet'
         });
 
-        // Neighbor country outlines group (rendered first, so Croatia appears on top)
-        const neighborGroup = createSvgElement('g', { id: 'neighbor-outlines' });
-        // Croatia outline group with path
-        const outlineGroup = createSvgElement('g', { id: 'croatia-outline' });
-
-        // Add all country outlines from flat structure
-        for (const [country, pathData] of Object.entries(outlinePaths)) {
-            if (country === 'croatia') {
-                const pathEl = createSvgElement('path', { d: pathData });
-                outlineGroup.appendChild(pathEl);
-            } else {
-                const pathEl = createSvgElement('path', {
-                    d: pathData,
-                    'data-country': country
-                });
-                neighborGroup.appendChild(pathEl);
-            }
-        }
-
-        // Add neighbor group first so Croatia appears on top
-        svg.appendChild(neighborGroup);
-        svg.appendChild(outlineGroup);
+        // Borders shared with Croatia belong to its filled path alone.
+        svg.appendChild(createSvgElement('path', {
+            id: 'neighbor-outlines', d: outlinePaths.neighbors,
+        }));
+        svg.appendChild(createSvgElement('path', {
+            id: 'croatia-outline', d: outlinePaths.croatia,
+        }));
 
         addRainLayer(svg);
         svg.appendChild(createSvgElement('g', { id: 'station-dots' }));
@@ -1178,7 +1163,7 @@ export const StationMap = {
 
     init() {
         this.acknowledgedSelection = getSelectedLocation();
-        const svg = this.createSvg(outlinePaths);
+        const svg = this.createSvg();
         const modal = document.getElementById('map-modal');
         const closeBtn = document.getElementById('map-close');
         const self = this;
