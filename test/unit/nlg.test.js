@@ -144,6 +144,9 @@ test('every text says what it is like outside', () => {
             assert.ok(tags.includes(required),
                 `"${text}" leaves out the ${required} (${where})`);
             assert.doesNotMatch(text, /kao (i )?jučer|ni toplije ni hladnije/i);
+            if (weather?.freezing) assert.match(text, /leden[au]|ledi/i);
+            if (weather?.hail) assert.match(text, /tuč/i);
+            if (weather?.category === 'drizzle') assert.match(text, /rosulj|rominja|rosi/i);
         }
     });
 
@@ -183,6 +186,32 @@ test('the sun is only mentioned while it is up', () => {
     assert.ok(texts(noon).includes('Sunčano'));
 });
 
+test('dawn, low sun, dusk and stars follow the light at the station', () => {
+    const station = { ...ZAGREB, temperature: 2 };
+    const at = (hour, minute, category = 'clear') =>
+        texts(candidates(utc(12, 2, hour, minute), station, conditions(category)));
+
+    assert.ok(at(6, 0).includes('Vedra zora'));
+    assert.ok(at(6, 0, 'fog').includes('Dan se budi u magli'));
+    assert.ok(at(6, 27).includes('Vedro, sunce izlazi'));
+    assert.ok(at(15, 2).includes('Vedro, sunce na zalasku'));
+    assert.ok(at(15, 30).includes('Suton bez oblačka'));
+    assert.ok(at(15, 30, 'fog').includes('Spušta se maglovita večer'));
+    assert.ok(at(16, 0).includes('Hladna večer pod zvijezdama'));
+    assert.ok(!at(15, 30).some(t => /zvijezd|zvjezdan|zora/i.test(t)));
+    assert.ok(!at(11, 0).some(t => /obzor|izlazi|zalasku|suton|zora/i.test(t)));
+});
+
+test('evening heat needs a steady or rising temperature to persist', () => {
+    const now = utc(7, 15, 18);
+    const persists = tempTrend => texts(candidates(now, {
+        ...ZAGREB, temperature: 31, tempTrend,
+    }, conditions('clear'))).includes('Vedro, vrućina ne popušta');
+    assert.ok(persists(0));
+    assert.ok(!persists(-2));
+    assert.ok(!persists(null));
+});
+
 test('adjectives agree with the part of day', () => {
     const station = { ...ZAGREB, temperature: -3, windSpeed: 0.1 };
     const night = texts(candidates(utc(12, 2, 22), station, conditions('clear')));
@@ -211,6 +240,8 @@ test('a strong wind is rarely left out, and has its local name on the coast', ()
 
     const coast = candidates(now, { ...SENJ, ...gale }, conditions('clear'));
     assert.ok(share(coast, c => c.tags.includes('wind')) > 0.85);
+    assert.ok(share(coast, c => /bur[au]/i.test(c.text)) > 0.6);
+    assert.ok(texts(coast).includes('Sunce sja, bura reže'));
     assert.ok(texts(coast).includes('Vedro uz jaku buru'));
     assert.ok(texts(coast).includes('Sunčano, puše bura'));
 
@@ -237,7 +268,7 @@ test('frost is a matter of the air temperature, not of the wind chill', () => {
 // Facts from the measurements
 // =============================================================================
 
-test('measured events follow the conditions', () => {
+test('measured events accompany the conditions', () => {
     const now = utc(10, 20, 13);
     const base = { ...ZAGREB, temperature: 12, windSpeed: 1 };
     const has = (list, pattern) => share(list, c => pattern.test(c.text));
@@ -257,6 +288,13 @@ test('measured events follow the conditions', () => {
 
     const after = candidates(now, { ...base, rain1h: 0, rain6h: 4 }, conditions('partly_cloudy'));
     assert.ok(texts(after).includes('Djelomice sunčano nakon kiše'));
+    const sunny = candidates(now, { ...base, rain1h: 0, rain6h: 4 }, conditions('clear'));
+    assert.ok(texts(sunny).includes('Sunce nakon kiše'));
+
+    // Long descriptions of partial cloud cover must leave room for a rapid change.
+    const drop = candidates(now, { ...base, tempTrend: -4 }, conditions('partly_cloudy'));
+    assert.ok(texts(drop).includes('Sunce i oblaci, sve hladnije'));
+    assert.ok(share(drop, c => c.tags.includes('trend')) > 0.05);
 
     // Without the conditions, the event follows the temperature.
     const unknown = candidates(now, { ...base, rain1h: 2.2, rain6h: 2.2 }, null);

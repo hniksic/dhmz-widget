@@ -14,15 +14,16 @@
  * - time: part of the day and season, from the clock and the position of the sun
  * - facts: events that say something about the weather now, such as rain measured in
  *   the last hours, a large change since yesterday, a fast temperature trend or strong
- *   gusts. A fact is only ever a tail after the conditions ("Vedro, hladnije nego
- *   jučer"), or after the temperature when the conditions are unknown.
+ *   gusts. A fact accompanies the conditions ("Vedro, hladnije nego jučer"), or the
+ *   temperature when the conditions are unknown.
  *
  * Every text says what it is like outside. When the weather conditions are known, every
  * text states the primary, and the other facets are added to it: the primary alone, with
- * temperature, with wind, with the part of day, or followed by a fact. Without weather
+ * temperature, with wind, with the part of day, or with a fact. Without weather
  * conditions there is no primary, and every text says how warm or cold it is instead,
  * alone or with wind, the part of day or a fact. Idioms are offered only where they
  * themselves state what the text must ("Zubato sunce": sunny and cold), and stay rare.
+ * Some combinations have their own wording, such as "Dan se budi u magli" at dawn.
  *
  * weatherDescriptionCandidates() combines the facets into groups of complete texts. Each
  * group has a weight that grows with how remarkable its facets are, shared equally among
@@ -125,7 +126,6 @@ const ADJ = {
     maglovit: adj('maglovit', 'maglovita', 'maglovito'),
     kišan: adj('kišan', 'kišna', 'kišno'),
     kišovit: adj('kišovit', 'kišovita', 'kišovito'),
-    vlažan: adj('vlažan', 'vlažna', 'vlažno'),
     snježan: adj('snježan', 'snježna', 'snježno'),
     olujan: adj('olujan', 'olujna', 'olujno'),
 
@@ -163,12 +163,12 @@ const ADJ = {
 };
 
 /**
- * Seasons as adverbs that qualify a temperature word ("zimski hladno"), each with the
- * temperature adjectives it goes with.
+ * Seasons that qualify a standalone temperature word ("zimski hladno"). In a longer
+ * description the season goes with the part of day instead ("vedro zimsko jutro").
  */
 const SEASON_ADVERB = new Map([
-    [ADJ.zimski, ['zimski', [ADJ.studen, ADJ.hladan]]],
-    [ADJ.proljetni, ['proljetno', [ADJ.svjež, ADJ.blag, ADJ.ugodan, ADJ.topao]]],
+    [ADJ.zimski, ['zimski', [ADJ.hladan]]],
+    [ADJ.proljetni, ['proljetno', [ADJ.svjež, ADJ.blag, ADJ.topao]]],
     [ADJ.ljetni, ['ljetno', [ADJ.topao, ADJ.vruć, ADJ.sparan]]],
     [ADJ.jesenski, ['jesenski', [ADJ.hladan, ADJ.prohladan, ADJ.svjež]]],
 ]);
@@ -464,6 +464,9 @@ function buildContext({ station, weather = null, stations = null, now = new Date
         coldSeason: month >= 10 || month <= 3,
         isDay, isDark,
         isDawn: !isDay && !isDark && sun.beforeNoon,
+        isDusk: !isDay && !isDark && !sun.beforeNoon,
+        sunLow: isDay && sun.elevation <= 6,
+        sunRising: sun.beforeNoon,
         sunHigh: sun.elevation > 10,
         fullMoon: isFullMoon(now),
 
@@ -507,9 +510,10 @@ function skyFacet(ctx) {
     const pretežno = a => modified('pretežno', a);
     const djelomice = a => modified('djelomice', a);
     const promjenljivo = modified('promjenljivo', ADJ.oblačan);
-    let plain, adjs, name = null;
+    let plain, adjs, inTime, name = null;
 
     if (ctx.sky === 'clear' && !ctx.weather.mostly) {
+        inTime = ['bez oblačka'];
         if (light === 'day') {
             plain = ['Vedro', 'Sunčano', 'Vedro i sunčano', 'Vedro nebo', 'Nebo bez oblačka',
                      'Sunce sja', 'Plavo nebo'];
@@ -517,7 +521,7 @@ function skyFacet(ctx) {
             name = noun('sunce', 'n');
         } else if (light === 'dark') {
             plain = ['Vedro', 'Vedro nebo', 'Zvjezdano nebo', 'Nebo puno zvijezda',
-                     'Nebo bez oblačka'];
+                     'Nebo bez oblačka', 'Zvijezde sjaje', 'Nebo posuto zvijezdama'];
             adjs = [ADJ.vedar, ADJ.bistar, ADJ.zvjezdan];
             name = noun('zvijezde', 'f');
             if (ctx.fullMoon) plain.push('Mjesečina', 'Noć punog Mjeseca', 'Vedro uz pun Mjesec');
@@ -526,6 +530,7 @@ function skyFacet(ctx) {
             adjs = [ADJ.vedar];
         }
     } else if (ctx.sky === 'clear') {
+        inTime = ['uz poneki oblak'];
         if (light === 'day') {
             plain = ['Pretežno vedro', 'Pretežno sunčano', 'Većinom sunčano',
                      'Uglavnom sunčano', 'Sunčano uz poneki oblak', 'Vedro uz poneki oblak'];
@@ -540,7 +545,9 @@ function skyFacet(ctx) {
         if (light === 'day') {
             plain = ['Djelomice sunčano', 'Promjenljivo oblačno', 'Umjereno oblačno',
                      'Djelomice oblačno', 'Sunce i oblaci', 'Malo sunca, malo oblaka',
-                     'Sunčana razdoblja', 'Sunce kroz oblake'];
+                     'Sunčana razdoblja', 'Sunce kroz oblake',
+                     'Sunce proviruje iza oblaka', 'Sunce se probija kroz oblake'];
+            inTime = ['uz sunce i oblake'];
             adjs = [djelomice(ADJ.sunčan), promjenljivo, modified('umjereno', ADJ.oblačan)];
         } else {
             plain = ['Djelomice vedro', 'Promjenljivo oblačno', 'Umjereno oblačno',
@@ -551,19 +558,28 @@ function skyFacet(ctx) {
         name = noun('oblaci', 'm');
     } else {
         plain = ['Oblačno', 'Pretežno oblačno', 'Potpuno oblačno', 'Tmurno', 'Sivo',
-                 'Sivo nebo', 'Olovno nebo', 'Sivilo', 'Gusta naoblaka'];
+                 'Sivo nebo', 'Olovno nebo', 'Sivilo', 'Gusta naoblaka',
+                 'Oblaci prekrivaju nebo'];
         if (light === 'day') plain.push('Bez sunca');
+        inTime = ['pod oblacima'];
         adjs = [ADJ.oblačan, ADJ.tmuran, ADJ.siv, ADJ.sumoran, pretežno(ADJ.oblačan)];
         name = noun('oblaci', 'm');
     }
-    const advs = adjs.map(a => a.n);
-    return { plain, heads: advs.map(cap), advs, adjs, noun: name };
+    // "Bistra noć" and "zvjezdana noć" work better with a noun than on their own.
+    const advs = adjs.filter(a => a !== ADJ.bistar && a !== ADJ.zvjezdan).map(a => a.n);
+    const heads = advs.map(cap);
+    // Leave room for a fact even when "promjenljivo oblačno" would crowd it out.
+    if (ctx.sky === 'partly_cloudy') {
+        if (ctx.isDay) heads.push('Malo sunca', 'Sunce i oblaci');
+        else heads.push('Poneki oblak');
+    }
+    return { plain, heads, advs, adjs, noun: name, inTime };
 }
 
 /** @returns {Primary} */
 function fogFacet(ctx) {
     const plain = ['Magla', 'Maglovito', 'Maglovito vrijeme', 'U magli', 'Sve je u magli',
-                   'Magla posvuda', 'Magla i sumaglica', 'Smanjena vidljivost'];
+                   'Magla posvuda', 'Sve je obavila magla', 'Smanjena vidljivost'];
     if (ctx.t < 0) plain.push('Ledena magla', 'Magla i mraz');
     if (ctx.t <= 0 && ctx.weather.rime) plain.push('Magla i inje', 'Magla s injem');
     return {
@@ -580,7 +596,19 @@ function fogFacet(ctx) {
 function precipitationFacet(ctx) {
     const { intensity, freezing, hail, showers } = ctx.weather;
     const strong = ctx.beaufort !== null && ctx.beaufort >= 5;
-    const rainy = { advs: ['kišovito'], adjs: [ADJ.kišan, ADJ.kišovit] };
+
+    // Keep freezing explicit even in combinations. "Kišovito" or "kišan dan" would
+    // lose the most important part of the report.
+    if (freezing) {
+        const [type, acc] = ctx.precip === 'rain' ? ['kiša', 'kišu'] : ['rosulja', 'rosulju'];
+        const ice = `Ledena ${type}`;
+        return {
+            plain: [ice, `${cap(type)} koja se ledi`, `${cap(type)} se ledi na tlu`,
+                    `Pada ledena ${type}`],
+            heads: [ice], advs: [], adjs: [], noun: null,
+            inTime: [`uz ledenu ${acc}`],
+        };
+    }
 
     if (ctx.precip === 'thunderstorm') {
         const plain = hail
@@ -593,7 +621,7 @@ function precipitationFacet(ctx) {
             plain,
             heads: hail ? ['Tuča', 'Nevrijeme s tučom'] : ['Grmljavina', 'Nevrijeme', 'Grmi'],
             advs: [],
-            adjs: [ADJ.olujan],
+            adjs: hail ? [] : [ADJ.olujan],
             noun: noun(hail ? 'tuča' : 'grmljavina', 'f'),
             inTime: hail ? ['s tučom'] : ['uz grmljavinu', 's grmljavinom'],
         };
@@ -608,6 +636,7 @@ function precipitationFacet(ctx) {
         } else if (intensity === 'light') {
             plain = ['Slab snijeg', 'Lagani snijeg', 'Sitan snijeg', 'Prši snijeg', 'Pahulje',
                      'Poneka pahulja', 'Pomalo sniježi', 'Lagano sniježi'];
+            if (!strong) plain.push('Pahulje lepršaju', 'Snijeg tiho pada');
             heads = ['Slab snijeg', 'Pomalo sniježi'];
         } else {
             plain = ['Snijeg', 'Pada snijeg', 'Snijeg pada', 'Sniježi', 'Umjeren snijeg'];
@@ -621,33 +650,19 @@ function precipitationFacet(ctx) {
         };
     }
 
-    // Drizzle is named as drizzle and never as rain, not even "sitna kiša", and no
-    // adverb stands for it, so "vlažno" only goes with the part of day.
+    // Even "vlažno jutro" would lose the distinction between drizzle and damp air.
     if (ctx.precip === 'drizzle') {
-        const drizzly = { advs: [], adjs: [ADJ.vlažan] };
-        if (freezing) {
-            return {
-                plain: ['Ledena rosulja', 'Rosulja koja se ledi', 'Poledica'],
-                heads: ['Ledena rosulja'], ...drizzly, noun: null,
-                inTime: ['uz ledenu rosulju'],
-            };
-        }
         return {
             plain: ['Rosulja', 'Rominja', 'Rosi', 'Pada rosulja', 'Sipi rosulja',
-                    'Sivo, rosi'],
-            heads: ['Rosulja', 'Rominja', 'Rosi'], ...drizzly, noun: noun('rosulja', 'f'),
+                    'Sivo, rosi', 'Sitno rosi'],
+            heads: ['Rosulja', 'Rominja', 'Rosi'], advs: [], adjs: [],
+            noun: noun('rosulja', 'f'),
             inTime: ['uz rosulju'],
         };
     }
 
     // Rain
-    if (freezing) {
-        return {
-            plain: ['Ledena kiša', 'Kiša koja se ledi', 'Poledica', 'Kiša se ledi na tlu'],
-            heads: ['Ledena kiša'], ...rainy, noun: null,
-            inTime: ['uz ledenu kišu'],
-        };
-    }
+    const rainy = { advs: ['kišovito'], adjs: [ADJ.kišan, ADJ.kišovit] };
     let plain, heads;
     if (showers) {
         if (intensity === 'heavy') {
@@ -669,7 +684,7 @@ function precipitationFacet(ctx) {
     }
     if (intensity === 'heavy') {
         plain = ['Jaka kiša', 'Obilna kiša', 'Lije', 'Kiša lije', 'Pljušti',
-                 'Lije kao iz kabla'];
+                 'Lije kao iz kabla', 'Kiša nemilice pada'];
         heads = ['Jaka kiša', 'Obilna kiša', 'Lije'];
     } else if (intensity === 'light') {
         plain = ['Slaba kiša', 'Lagana kiša', 'Kišica', 'Pomalo kiši', 'Kiši', 'Kišovito',
@@ -724,7 +739,7 @@ function temperatureFacet(ctx) {
     if (feel > (ctx.coldSeason ? 9 : 13) && feel <= 19 && (ctx.coldSeason || !ctx.isDay)) {
         adjs.push(ADJ.blag);
     }
-    if (feel >= 17 && feel <= 26) adjs.push(ADJ.ugodan);
+    if (feel >= 17 && feel <= 26 && !muggy) adjs.push(ADJ.ugodan);
     if (t >= 20 && t < 31) adjs.push(ADJ.topao);
     if (t >= 29) adjs.push(ADJ.vruć);
     if (t >= 35) adjs.push(ADJ.vreo);
@@ -732,18 +747,18 @@ function temperatureFacet(ctx) {
     if (ctx.wet) adjs = adjs.filter(a => !a.pleasant);
 
     const advs = adjs.map(a => a.n);
-    if (ctx.season) {
-        const [adverb, fitting] = SEASON_ADVERB.get(ctx.season);
-        for (const a of adjs) if (fitting.includes(a)) advs.push(`${adverb} ${a.n}`);
-    }
     if (feel <= -1) advs.push('vrlo hladno');
     if (t >= 27 && t < 31) advs.push('vrlo toplo');
     if (t >= 34) advs.push('vrlo vruće');
-    if (t >= 22 && t <= 27 && !ctx.wet) advs.push('ugodno toplo');
+    if (t >= 22 && t <= 27 && !ctx.wet && !muggy) advs.push('ugodno toplo');
 
     // "Hladno je", but not "ugodno toplo je": the verb follows the first word.
     const alone = advs.flatMap(a =>
         [a, ...(a.includes(' ') ? [] : [`${a} je`]), `vani je ${a}`, `${a} vrijeme`]);
+    if (ctx.season) {
+        const [adverb, fitting] = SEASON_ADVERB.get(ctx.season);
+        for (const a of adjs) if (fitting.includes(a)) alone.push(`${adverb} ${a.n}`);
+    }
     if (t <= -8) alone.push('Debeli minus', 'Jak mraz');
     if (t <= -4) alone.push('Mraz steže');
     if (t < 0) alone.push('Ispod nule', 'U minusu', 'Temperatura ispod nule');
@@ -869,12 +884,12 @@ function windFacet(ctx) {
         facet.salience *= 1.4;
         facet.urgency = Math.min(MAX_URGENCY, facet.urgency + 0.15);
     }
-    if (b >= 4) {
-        facet.advs.push('vjetrovito');
-        facet.adjs.push(ADJ.vjetrovit);
-    }
-    if (b >= 6) {
-        facet.advs.push('vrlo vjetrovito');
+    // Keep "vjetrovit dan" even on the coast, but let "uz buru" take the place of
+    // "i vjetrovito" when the wind has a name.
+    if (b >= 4) facet.adjs.push(ADJ.vjetrovit);
+    if (!local) {
+        if (b >= 4) facet.advs.push('vjetrovito');
+        if (b >= 6) facet.advs.push('vrlo vjetrovito');
     }
     return facet;
 }
@@ -945,17 +960,76 @@ function timeForms(ctx, primary, temp, wind) {
     return out;
 }
 
+/**
+ * Descriptions specific to a combination of conditions. Give each set its own share
+ * so a brief event like sunset stands out among the many forms of "vedro i toplo".
+ */
+function addObservations(ctx, temp, wind, add) {
+    const time = (...texts) => add(1, ['primary', 'time'], texts);
+    const temperature = (...texts) => add(1, ['primary', 'temp'], texts);
+    const calm = (...texts) => add(1, ['primary', 'wind'], texts);
+
+    if (ctx.fog) {
+        if (ctx.isDawn) time('Dan se budi u magli', 'Svitanje u magli', 'Sviće u magli');
+        if (ctx.isDusk) time('Spušta se maglovita večer', 'Suton u magli');
+    }
+    if (ctx.sky === 'cloudy' && wind?.beaufort === 0) {
+        calm('Pod oblacima, bez daška vjetra');
+    }
+    if (ctx.sky !== 'clear') return;
+
+    if (ctx.isDawn) time('Vedra zora', 'Vedro svitanje', 'Rađa se vedar dan');
+    if (ctx.isDusk) {
+        time('Vedar suton', 'Pada vedra večer');
+        if (!ctx.weather.mostly) time('Suton bez oblačka');
+    }
+    if (ctx.sunLow) {
+        time('Sunce nisko nad obzorom', ctx.sunRising
+            ? 'Vedro, sunce izlazi' : 'Vedro, sunce na zalasku');
+    }
+    if (ctx.isDark && (ctx.part === PART.večer || ctx.part === PART.noć)) {
+        const { nom, g } = ctx.part;
+        time(`${nom} pod zvijezdama`);
+        add(1, ['primary', 'temp', 'time'],
+            temp.adjs.map(a => `${a[g]} ${nom} pod zvijezdama`));
+        if (ctx.t <= -8) temperature('Zvijezde i ljuti mraz');
+        if (ctx.t <= -2 && ctx.fullMoon && !ctx.weather.mostly) {
+            temperature('Mjesečina i mraz');
+        }
+    }
+    if (temp.adjs.includes(ADJ.sparan)) temperature('Vedro, ali sparno');
+    if (ctx.part === PART.večer && ctx.t >= 29 && ctx.trend !== null && ctx.trend >= 0) {
+        add(1, ['primary', 'temp', 'time', 'trend'], ['Vedro, vrućina ne popušta']);
+    }
+    if (!ctx.isDay) return;
+
+    if (ctx.t <= 4) temperature('Sunce sja, ali ne grije');
+    if (ctx.t >= 30 && ctx.sunHigh) temperature('Sunce prži', 'Sunce peče');
+    if (ctx.t >= 15 && (ctx.month === 12 || ctx.month <= 2)) {
+        temperature('Sunčano, gotovo proljetno');
+    }
+    if (wind?.beaufort === 0) calm('Sunčano, ni daška vjetra');
+    if (wind && wind.beaufort >= 4 && ctx.feel <= 2) {
+        const cold = ['Sunčano, a na vjetru zima'];
+        if (wind.local === LOCAL_WIND.bura && wind.beaufort >= 5) {
+            cold.push('Sunce sja, bura reže', 'Sunčano, a na buri zima');
+        }
+        add(1, ['primary', 'temp', 'wind'], cold);
+    }
+}
+
 // =============================================================================
 // FACTS
 // =============================================================================
 
 /**
  * @typedef {Object} Fact
- * @property {number} weight - Weight of the group of texts that end in it
+ * @property {number} weight - Weight of the group of texts that mention it
  * @property {string[]} tags - Facets it mentions
  * @property {string[]} tails - Continuations of a head that states the conditions or the
  *           temperature, with their separator: ", hladnije nego jučer", " nakon kiše"
  * @property {number} [urgency] - See the module comment; applies to its first tag
+ * @property {string[]} extra - Complete descriptions specific to the fact
  */
 
 /**
@@ -966,8 +1040,8 @@ function timeForms(ctx, primary, temp, wind) {
  */
 function collectFacts(ctx, wind) {
     const facts = [];
-    const fact = (weight, tags, tails, urgency = 0) =>
-        facts.push({ weight, tags, tails, urgency });
+    const fact = (weight, tags, tails, urgency = 0, extra = []) =>
+        facts.push({ weight, tags, tails, urgency, extra });
 
     // A large change since the same time yesterday
     const change = ctx.change24;
@@ -989,9 +1063,11 @@ function collectFacts(ctx, wind) {
     const trend = ctx.trend;
     if (trend !== null) {
         if (trend <= (ctx.sunHigh ? -2 : -3.5)) {
-            fact(2.5, ['trend'], [', naglo zahlađuje', ', temperatura naglo pada']);
+            fact(2.5, ['trend'], [', naglo zahlađuje', ', temperatura naglo pada',
+                                  ', sve hladnije']);
         } else if (trend >= (ctx.isDay ? 5 : 2)) {
-            fact(2.5, ['trend'], [', naglo zatopljuje', ', temperatura naglo raste']);
+            fact(2.5, ['trend'], [', naglo zatopljuje', ', temperatura naglo raste',
+                                  ', sve toplije']);
         }
     }
 
@@ -1010,11 +1086,14 @@ function collectFacts(ctx, wind) {
             fact(1.0, ['rain'], [`, danas već ${millimeters(rainDay)}`]);
         }
     } else if (!ctx.precip) {
-        if (rain1h >= 0.2) {
-            fact(rain1h >= 1 ? 3 : 2, ['rain'], [' nakon kiše', ', nedavno je kišilo'],
-                rain1h >= 1 ? 0.75 : 0.3);
+        const sun = ctx.sky === 'clear' && ctx.isDay
+            ? ['Sunce nakon kiše', 'Nakon kiše sunce'] : [];
+        if (rain1h >= RAIN_MIN_MM) {
+            fact(rain1h >= 1 ? 3 : 2, ['rain'],
+                [' nakon kiše', ', nedavno je kišilo', ', kišilo je'],
+                rain1h >= 1 ? 0.75 : 0.3, sun);
         } else if (rain1h === 0 && rain6h >= 0.5) {
-            fact(1.5, ['rain'], [' nakon kiše']);
+            fact(1.5, ['rain'], [' nakon kiše'], 0, sun);
         }
         if (ctx.rainNearby && !(rain1h > 0)) {
             fact(1.5, ['rain'], [', u okolici kiša', ', u blizini kiši']);
@@ -1036,7 +1115,8 @@ function collectFacts(ctx, wind) {
     const still = wind === null || wind.beaufort <= 2;
     if (ctx.humidity !== null && !ctx.wet) {
         if (ctx.humidity >= 93 && still && ctx.t < 24) {
-            fact(0.5, ['humidity'], [' i vlažno']);
+            const tail = ctx.sky === 'partly_cloudy' ? ', vlažan zrak' : ' i vlažno';
+            fact(0.5, ['humidity'], [tail]);
         } else if (ctx.humidity <= 30 && ctx.humidity >= 12 && ctx.t >= 12) {
             fact(0.5, ['humidity'], [', suh zrak']);
         }
@@ -1099,9 +1179,10 @@ const QUIPS = [
     ['Magla da je režeš', ['primary'], c => c.fog],
     ['Ne vidi se prst pred nosom', ['primary'], c => c.fog],
     ['Nebo se otvorilo', ['primary'],
-        c => c.precip === 'thunderstorm'
-            || (c.precip === 'rain' && c.weather.intensity === 'heavy')],
-    ['Vjetar čupa kišobrane', ['primary', 'wind'], (c, b) => c.precip === 'rain' && b >= 5],
+        c => (c.precip === 'thunderstorm' && !c.weather.hail)
+            || (c.precip === 'rain' && !c.weather.freezing && c.weather.intensity === 'heavy')],
+    ['Vjetar čupa kišobrane', ['primary', 'wind'],
+        (c, b) => c.precip === 'rain' && !c.weather.freezing && b >= 5],
 ];
 
 // =============================================================================
@@ -1139,12 +1220,15 @@ export function weatherDescriptionCandidates(input) {
 
     if (primary) {
         add(WEIGHT.plain, ['primary'], primary.plain);
+        addObservations(ctx, temp, wind, add);
 
         // Primary with temperature
         const withTemp = [];
         const sunnyButCold = ctx.sky === 'clear' && ctx.isDay && ctx.feel <= 5;
         for (const sa of primary.advs) {
             for (const ta of temp.advs) {
+                // Avoid stacking modifiers as in "umjereno oblačno, ugodno toplo".
+                if (sa.includes(' ') && ta.includes(' ')) continue;
                 withTemp.push(`${sa} i ${ta}`, `${sa}, ${ta}`, `${ta} i ${sa}`);
                 if (sunnyButCold) withTemp.push(`${sa}, ali ${ta}`);
             }
@@ -1200,8 +1284,9 @@ export function weatherDescriptionCandidates(input) {
 
             if (wind.beaufort >= 4) {
                 const triple = [];
+                const tail = wind.local ? `uz ${wind.local.acc}` : 'i vjetrovito';
                 for (const sa of primary.advs) {
-                    for (const ta of temp.advs) triple.push(`${sa}, ${ta} i vjetrovito`);
+                    for (const ta of temp.advs) triple.push(`${sa}, ${ta} ${tail}`);
                 }
                 add(WEIGHT.triple * windSalience, ['primary', 'temp', 'wind'], triple);
             }
@@ -1213,15 +1298,6 @@ export function weatherDescriptionCandidates(input) {
         if (windFits) {
             add(WEIGHT.time * 0.3 * windSalience, ['primary', 'wind', 'time'], time.primaryWind);
         }
-
-        // Primary with a fact
-        for (const f of facts) {
-            const paired = [];
-            for (const head of primary.heads) {
-                for (const tail of f.tails) paired.push(head + tail);
-            }
-            add(f.weight * WEIGHT.factTail, ['primary', ...f.tags], paired);
-        }
     } else {
         // Without weather conditions, the temperature carries every text.
         add(WEIGHT.tempAlone, ['temp'], temp.alone);
@@ -1231,19 +1307,21 @@ export function weatherDescriptionCandidates(input) {
                 windWithTemperature(ctx, wind, temp));
             add(WEIGHT.windTempTime * windSalience, ['temp', 'wind', 'time'], time.windTemp);
         }
-        for (const f of facts) {
-            const paired = [];
-            for (const ta of temp.advs) {
-                for (const tail of f.tails) paired.push(ta + tail);
-            }
-            add(f.weight * WEIGHT.factTail, ['temp', ...f.tags.filter(t => t !== 'temp')],
-                paired);
+    }
+
+    // A fact goes with the conditions, or with the temperature if they're unknown.
+    const required = primary ? 'primary' : 'temp';
+    for (const f of facts) {
+        const paired = [...f.extra];
+        for (const head of primary?.heads ?? temp.advs) {
+            for (const tail of f.tails) paired.push(head + tail);
         }
+        const tags = [required, ...f.tags.filter(t => t !== required)];
+        add(f.weight * WEIGHT.factTail, tags, paired);
     }
 
     // Idioms that state what every text must
     const b = ctx.beaufort ?? 0;
-    const required = primary ? 'primary' : 'temp';
     const quips = QUIPS.filter(([, tags, fits]) =>
         tags.includes(required) && fits(ctx, b, wind));
     const quipWeight = Math.min(WEIGHT.quipEach, WEIGHT.quips / quips.length);
