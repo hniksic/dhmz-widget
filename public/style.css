@@ -39,9 +39,9 @@
     --temp-warm: #ffa23d;
     --temp-hot: #ff4438;
 
-    /* Rain halo behind the station dots */
-    --rain-halo: #56b6ff;
-    --rain-halo-opacity: 0.5;
+    /* Rain behind the station dots */
+    --rain-shading: rgba(86, 182, 255, 0.32);
+    --rain-streak: rgba(108, 213, 255, 0.82);
 
     /* Accent colors */
     --accent-highlight: #ffdd57;
@@ -100,9 +100,9 @@
         --temp-warm: #ec8a12;
         --temp-hot: #d42a1c;
 
-        /* Rain halo */
-        --rain-halo: #2b8fe0;
-        --rain-halo-opacity: 0.4;
+        /* Rain behind the station dots */
+        --rain-shading: rgba(43, 143, 224, 0.26);
+        --rain-streak: rgba(0, 121, 199, 0.82);
 
         /* Accent colors - slightly adjusted for light bg */
         --accent-highlight: #d97706;
@@ -323,20 +323,17 @@ body {
     vector-effect: non-scaling-stroke;
 }
 
-/* Halos behind the stations that measured rain in the last hour (see rainHalos() in
-   map.js). Where stations close together report rain, the halos merge into a region; the
-   opacity of the whole layer caps how strong the overlap gets. */
-#rain-halos {
-    opacity: var(--rain-halo-opacity);
-    pointer-events: none;
-}
-
-#rain-halo-gradient stop {
-    stop-color: var(--rain-halo);
-}
-
+/* Station halos mask both layers of rain (see addRainLayer() in map.js). */
 .rain-halo {
     fill: url(#rain-halo-gradient);
+}
+
+.rain-shading {
+    fill: var(--rain-shading);
+}
+
+#rain-streaks {
+    fill: var(--rain-streak);
 }
 
 /* The fill of a station dot is its temperature (--dot-fill, set by map.js), so its

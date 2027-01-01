@@ -112,6 +112,45 @@ function rainHalos(stations, nowMs) {
     });
 }
 
+/**
+ * The halos form a single mask over both the blue shading and the rain streaks.
+ * Overlapping halos bring out the same pattern more strongly, so a cluster of
+ * stations doesn't pile up streaks. Only the mask changes with pan and zoom.
+ */
+function addRainLayer(svg, width, height) {
+    const defs = createSvgElement('defs');
+    const gradient = createSvgElement('radialGradient', { id: 'rain-halo-gradient' });
+    for (const [offset, opacity] of [[0, 1], [0.35, 0.8], [0.7, 0.3], [1, 0]]) {
+        gradient.appendChild(createSvgElement('stop', {
+            offset, 'stop-color': 'white', 'stop-opacity': opacity,
+        }));
+    }
+    defs.appendChild(gradient);
+    defs.appendChild(createSvgElement('mask', {
+        id: 'rain-halos', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width, height,
+    }));
+
+    // Two staggered rows of slanted streaks, each tapering toward the top.
+    const pattern = createSvgElement('pattern', {
+        id: 'rain-streaks', patternUnits: 'userSpaceOnUse', width: 3.05, height: 5.64,
+    });
+    for (const [x, y] of [[0.76, 1.41], [2.29, 4.23]]) {
+        pattern.appendChild(createSvgElement('path', {
+            d: 'M-.11,-.94 Q0,-1.16 .11,-.94 L.26,.68 A.26,.26 0 0 1 -.26,.68 Z',
+            transform: `translate(${x} ${y}) rotate(24)`,
+        }));
+    }
+    defs.appendChild(pattern);
+    svg.appendChild(defs);
+
+    const rain = createSvgElement('g', {
+        mask: 'url(#rain-halos)', 'pointer-events': 'none',
+    });
+    rain.appendChild(createSvgElement('rect', { width, height, class: 'rain-shading' }));
+    rain.appendChild(createSvgElement('rect', { width, height, fill: 'url(#rain-streaks)' }));
+    svg.appendChild(rain);
+}
+
 // =============================================================================
 // USER POSITION
 // =============================================================================
@@ -182,8 +221,8 @@ function fitLabel(el) {
  * Each station is a dot colored by its temperature (TEMPERATURE_STOPS), and nothing else
  * on the map is a disc. The states of a dot are shown by a larger size and a ring, since
  * the fill is taken: the selected station has a ring in the text color; a station
- * highlighted by hover or a first tap has one in the highlight color. Behind the dots, a
- * soft halo marks each station where rain fell in the last hour (rainHalos()).
+ * highlighted by hover or a first tap has one in the highlight color. Behind the dots,
+ * blue shading and streaks mark areas with rain in the last hour (rainHalos()).
  *
  * When the user's position is known, it is shown by an arrowhead in the text color,
  * which also stands for "Najbliža": it is hovered, tapped and selected like a station,
@@ -1212,19 +1251,7 @@ export const StationMap = {
         svg.appendChild(neighborGroup);
         svg.appendChild(outlineGroup);
 
-        // A rain halo is a soft disc, opaque in the middle and fading out to its edge
-        const defs = createSvgElement('defs');
-        const gradient = createSvgElement('radialGradient', { id: 'rain-halo-gradient' });
-        for (const [offset, opacity] of [[0, 1], [0.35, 0.8], [0.7, 0.3], [1, 0]]) {
-            gradient.appendChild(createSvgElement('stop', {
-                offset, 'stop-opacity': opacity,
-            }));
-        }
-        defs.appendChild(gradient);
-        svg.appendChild(defs);
-
-        // Empty groups for dynamic content; the rain halos go behind the station dots
-        svg.appendChild(createSvgElement('g', { id: 'rain-halos' }));
+        addRainLayer(svg, width, height);
         svg.appendChild(createSvgElement('g', { id: 'station-dots' }));
         svg.appendChild(createSvgElement('g', { id: 'user-location' }));
 
