@@ -511,17 +511,22 @@ button:focus-visible, .actions a:focus-visible {
     vector-effect: non-scaling-stroke;
 }
 
-/* Station halos mask both layers of rain (see addRainLayer() in map.js). */
-.rain-halo {
-    fill: url(#rain-halo-gradient);
-}
-
 .rain-shading {
     fill: var(--rain-shading);
 }
 
 #rain-streaks {
     fill: var(--rain-streak);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    #station-map:has(#rain-field image) .rain-fall {
+        animation: rainfall 1.2s linear infinite;
+    }
+}
+
+@keyframes rainfall {
+    to { transform: translate(var(--fall-x), var(--fall-y)); }
 }
 
 /* The fill of a station dot is its temperature (--dot-fill, set by map.js), so its

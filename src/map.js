@@ -9,7 +9,7 @@ import {
     getSelectedLocationCoords
 } from './config.js';
 import { Geolocation, findNearestStation, haversineDistance } from './geo.js';
-import { RAIN_CONFIRM_KM, RAIN_MIN_MM, isFresh, reportsRain } from './nlg.js';
+import { rainField } from './rain.js';
 import { LocationPicker, SourceSwitcher, OverlayHistory, temperatureColor } from './ui.js';
 
 // =============================================================================
@@ -33,85 +33,55 @@ function createSvgElement(tag, attrs = {}) {
 }
 
 // =============================================================================
-// RAIN HALOS
+// RAIN
 // =============================================================================
 
-/** Rain in the last hour at which a halo reaches its full strength (mm). */
-const RAIN_FULL_MM = 4;
-
-/** Strength of the halo at the least rain that shows one (RAIN_MIN_MM), from 0 to 1. */
-const RAIN_FAINTEST = 0.4;
-
-/** Radius of a halo (km), up to RAIN_HALO_MAX_ZOOM. */
-const RAIN_HALO_KM = 18;
-
 /**
- * Zoom up to which a halo keeps its size on the ground, so that a rain region keeps its
- * shape. Zoomed in further, it keeps its size on the screen, like the dots, so that it
- * does not cover the whole map.
- */
-const RAIN_HALO_MAX_ZOOM = 3;
-
-/**
- * The stations that show a rain halo on the map, with the strength of each halo (from
- * RAIN_FAINTEST to 1, growing with the logarithm of the rain). A station shows one if its
- * measurement is fresh and reportsRain(), and another such station within
- * RAIN_CONFIRM_KM confirms it. This drops a faulty gauge, at the cost of also dropping a
- * true isolated shower seen by a single station.
- * @param {Object<string, StationData>} stations
- * @param {number} nowMs - Current time
- * @returns {Array<{station: StationData, strength: number}>}
- */
-function rainHalos(stations, nowMs) {
-    const raining = Object.values(stations).filter(s =>
-        isFinite(s.lat) && isFinite(s.lon) && isFresh(s, nowMs) && reportsRain(s));
-    const confirmed = raining.filter(s => raining.some(other => other !== s
-        && haversineDistance(s.lat, s.lon, other.lat, other.lon) <= RAIN_CONFIRM_KM));
-    return confirmed.map(station => {
-        const share = Math.log(station.rain1h / RAIN_MIN_MM)
-            / Math.log(RAIN_FULL_MM / RAIN_MIN_MM);
-        const strength = RAIN_FAINTEST + (1 - RAIN_FAINTEST) * Math.min(1, share);
-        return { station, strength };
-    });
-}
-
-/**
- * The halos form a single mask over both the blue shading and the rain streaks.
- * Overlapping halos bring out the same pattern more strongly, so a cluster of
- * stations doesn't pile up streaks. Only the mask changes with pan and zoom.
+ * The same rain field masks the blue shading and the streaks, so a cluster of
+ * stations doesn't pile up streaks. The pattern follows the pan (movePoint), while
+ * the rectangle it fills slides under the mask to make the rain fall.
  */
 function addRainLayer(svg) {
     const width = '100%', height = '100%';
     const defs = createSvgElement('defs');
-    const gradient = createSvgElement('radialGradient', { id: 'rain-halo-gradient' });
-    for (const [offset, opacity] of [[0, 1], [0.35, 0.8], [0.7, 0.3], [1, 0]]) {
-        gradient.appendChild(createSvgElement('stop', {
-            offset, 'stop-color': 'white', 'stop-opacity': opacity,
-        }));
-    }
-    defs.appendChild(gradient);
-    defs.appendChild(createSvgElement('mask', {
-        id: 'rain-halos', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width, height,
-    }));
-
-    // Two staggered rows of slanted streaks, each tapering toward the top.
-    const pattern = createSvgElement('pattern', {
-        id: 'rain-streaks', patternUnits: 'userSpaceOnUse', width: 3.05, height: 5.64,
+    const mask = createSvgElement('mask', {
+        id: 'rain-mask', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width, height,
     });
-    for (const [x, y] of [[0.76, 1.41], [2.29, 4.23]]) {
+    mask.appendChild(createSvgElement('g', { id: 'rain-field' }));
+    defs.appendChild(mask);
+
+    // Two staggered rows of streaks tapering toward the top. They fall along the
+    // diagonal of one tile so that the animation loops seamlessly.
+    const tileWidth = 3.05, tileHeight = 5.64;
+    const angle = Math.atan2(tileWidth, tileHeight) * 180 / Math.PI;
+    const pattern = createSvgElement('pattern', {
+        id: 'rain-streaks', patternUnits: 'userSpaceOnUse',
+        width: tileWidth, height: tileHeight,
+    });
+    for (const fraction of [0.25, 0.75]) {
+        const x = fraction * tileWidth, y = fraction * tileHeight;
         pattern.appendChild(createSvgElement('path', {
             d: 'M-.11,-.94 Q0,-1.16 .11,-.94 L.26,.68 A.26,.26 0 0 1 -.26,.68 Z',
-            transform: `translate(${x} ${y}) rotate(24)`,
+            transform: `translate(${x} ${y}) rotate(${angle})`,
         }));
     }
     defs.appendChild(pattern);
     svg.appendChild(defs);
 
     const rain = createSvgElement('g', {
-        mask: 'url(#rain-halos)', 'pointer-events': 'none',
+        mask: 'url(#rain-mask)', 'pointer-events': 'none',
     });
     rain.appendChild(createSvgElement('rect', { width, height, class: 'rain-shading' }));
-    rain.appendChild(createSvgElement('rect', { width, height, fill: 'url(#rain-streaks)' }));
+    // Leave room above and to the right for the fall. Each side of the viewBox
+    // is at least MAP_SIZE units long.
+    const streaks = createSvgElement('rect', {
+        class: 'rain-fall', fill: 'url(#rain-streaks)', y: -tileHeight,
+        width: `${100 + 100 * tileWidth / MAP_SIZE}%`,
+        height: `${100 + 100 * tileHeight / MAP_SIZE}%`,
+    });
+    streaks.style.setProperty('--fall-x', `-${tileWidth}px`);
+    streaks.style.setProperty('--fall-y', `${tileHeight}px`);
+    rain.appendChild(streaks);
     svg.appendChild(rain);
 }
 
@@ -186,7 +156,7 @@ function fitLabel(el) {
  * on the map is a disc. The states of a dot are shown by a larger size and a ring, since
  * the fill is taken: the selected station has a ring in the text color; a station
  * highlighted by hover or a first tap has one in the highlight color. Behind the dots,
- * blue shading and streaks mark areas with rain in the last hour (rainHalos()).
+ * blue shading and streaks mark areas with rain in the last hour (rainField()).
  *
  * When the user's position is known, it is shown by an arrowhead in the text color,
  * which also stands for "Najbliža": it is hovered, tapped and selected like a station,
@@ -229,8 +199,10 @@ export const StationMap = {
     userCoords: null,
     /** Name of the station nearest to userCoords, null if either is unknown */
     nearestStation: null,
-    /** Names of the stations that show a rain halo */
+    /** Names of stations with confirmed rain in the last hour */
     rainStations: new Set(),
+    /** Translation of the fixed-size rain pattern in SVG units */
+    rainOffset: { x: 0, y: 0 },
     /** Active pan/drag state (shared by mouse and touch) */
     drag: null,
     /** Active pinch-to-zoom state (touch only) */
@@ -448,6 +420,40 @@ export const StationMap = {
     },
 
     /**
+     * Move a point on the map (base coordinates) to a spot on screen (SVG units).
+     * The streaks keep their size, so follow the displacement of the point held
+     * under the finger, pinch midpoint or mouse, after clamping at the map edges.
+     * Following the map origin instead would send them racing across the screen
+     * when zooming in far from it.
+     */
+    movePoint(baseX, baseY, screenX, screenY, scale) {
+        const old = this.zoom;
+        this.zoom = { x: baseX - screenX / scale, y: baseY - screenY / scale, scale };
+        this.clampPan();
+
+        const offset = this.rainOffset;
+        offset.x += (baseX - this.zoom.x) * scale - (baseX - old.x) * old.scale;
+        offset.y += (baseY - this.zoom.y) * scale - (baseY - old.y) * old.scale;
+        document.getElementById('rain-streaks').setAttribute('patternTransform',
+            `translate(${offset.x} ${offset.y})`);
+        this.updatePositions();
+    },
+
+    /** Pan from the start of a mouse or single-finger drag. */
+    pan(pointer, threshold) {
+        const { drag } = this;
+        const { viewBox } = this.config;
+        const dx = pointer.clientX - drag.startX;
+        const dy = pointer.clientY - drag.startY;
+        if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) drag.moved = true;
+
+        const rect = document.getElementById('station-map').getBoundingClientRect();
+        this.movePoint(drag.initialX, drag.initialY,
+            dx / rect.width * viewBox.width, dy / rect.height * viewBox.height,
+            this.zoom.scale);
+    },
+
+    /**
      * Apply zoom centered on a point, keeping that point fixed on screen.
      * @param {number} newScale - Target zoom scale
      * @param {number} centerX - SVG x coordinate to keep fixed
@@ -462,52 +468,22 @@ export const StationMap = {
         const baseX = centerX / oldScale + this.zoom.x;
         const baseY = centerY / oldScale + this.zoom.y;
 
-        // Update scale and pan to keep center fixed
-        this.zoom.scale = newScale;
-        this.zoom.x = baseX - centerX / newScale;
-        this.zoom.y = baseY - centerY / newScale;
-
-        this.clampPan();
-        this.updatePositions();
+        this.movePoint(baseX, baseY, centerX, centerY, newScale);
     },
 
     // --- Rendering ---
-    /** Update the Croatia and neighbor outline transforms based on current zoom */
-    updateOutlineTransform() {
-        const transform = `scale(${this.zoom.scale}) translate(${-this.zoom.x}, ${-this.zoom.y})`;
-
-        const outline = document.getElementById('croatia-outline');
-        if (outline) {
-            outline.setAttribute('transform', transform);
+    /** The rain field and country outlines share the same geographic coordinates. */
+    updateMapTransform() {
+        const { x, y, scale } = this.zoom;
+        const transform = `scale(${scale}) translate(${-x}, ${-y})`;
+        for (const id of ['croatia-outline', 'neighbor-outlines', 'rain-field']) {
+            document.getElementById(id).setAttribute('transform', transform);
         }
-
-        const neighbors = document.getElementById('neighbor-outlines');
-        if (neighbors) {
-            neighbors.setAttribute('transform', transform);
-        }
-    },
-
-    /** Radius of a rain halo in SVG coordinates at the current zoom */
-    rainHaloRadius() {
-        const { bounds } = this.config;
-        const kmPerUnit = (bounds.maxLat - bounds.minLat) * 111.2 / MAP_SIZE;
-        return RAIN_HALO_KM / kmPerUnit * Math.min(this.zoom.scale, RAIN_HALO_MAX_ZOOM);
     },
 
     /** Update all circle positions based on current zoom (without recreating them) */
     updatePositions() {
         const self = this;
-
-        // Update rain halos
-        const haloRadius = this.rainHaloRadius();
-        document.querySelectorAll('.rain-halo').forEach(halo => {
-            const lat = parseFloat(halo.getAttribute('data-lat'));
-            const lon = parseFloat(halo.getAttribute('data-lon'));
-            const { x, y } = self.latLonToSvg(lat, lon);
-            halo.setAttribute('cx', x);
-            halo.setAttribute('cy', y);
-            halo.setAttribute('r', haloRadius);
-        });
 
         // Update station dots
         document.querySelectorAll('.station-dot').forEach(dot => {
@@ -532,7 +508,7 @@ export const StationMap = {
         }
         this.updateNearestLink();
 
-        this.updateOutlineTransform();
+        this.updateMapTransform();
 
         // Update station label position if one is shown
         if (this.tapped) {
@@ -544,7 +520,7 @@ export const StationMap = {
     renderStations() {
         const dotsGroup = document.getElementById('station-dots');
         const userGroup = document.getElementById('user-location');
-        const rainGroup = document.getElementById('rain-halos');
+        const rainGroup = document.getElementById('rain-field');
         if (!dotsGroup || !cachedStations) return;
 
         // Calculate zoom/pan bounds based on station positions
@@ -552,20 +528,14 @@ export const StationMap = {
 
         dotsGroup.innerHTML = '';
         userGroup.innerHTML = '';
-        rainGroup.innerHTML = '';
 
-        // Add rain halos
-        const haloRadius = this.rainHaloRadius();
-        this.rainStations = new Set();
-        for (const { station, strength } of rainHalos(cachedStations, Date.now())) {
-            this.rainStations.add(station.name);
-            const { x, y } = this.latLonToSvg(station.lat, station.lon);
-            rainGroup.appendChild(createSvgElement('circle', {
-                class: 'rain-halo', cx: x, cy: y, r: haloRadius,
-                opacity: strength.toFixed(2), 'data-station': station.name,
-                'data-lat': station.lat, 'data-lon': station.lon,
-            }));
-        }
+        const { bounds } = this.config;
+        const kmPerUnit = (bounds.maxLat - bounds.minLat) * 111.2 / MAP_SIZE;
+        const field = rainField(cachedStations, Date.now(),
+            s => this.latLonToBase(s.lat, s.lon), kmPerUnit);
+        this.rainStations = field?.stations ?? new Set();
+        rainGroup.replaceChildren();
+        if (field?.image) rainGroup.appendChild(createSvgElement('image', field.image));
 
         const selectedLocation = getSelectedLocation();
         const coords = this.userCoords = Geolocation.coords;
@@ -650,7 +620,7 @@ export const StationMap = {
         }
         this.updateNearestLink();
 
-        this.updateOutlineTransform();
+        this.updateMapTransform();
     },
 
     /**
@@ -776,9 +746,8 @@ export const StationMap = {
     /**
      * Text of the tooltip and of the tap label for a station dot or the user position
      * arrow. A station shows its name and temperature, then the rain in the last hour if
-     * it shows a rain halo, and "najbliža" if it is the station nearest to the user's
-     * position. A station missing from the current source (the ghost dot) shows its
-     * name alone.
+     * confirmed, and "najbliža" if it is the station nearest to the user's position.
+     * A station missing from the current source (the ghost dot) shows its name alone.
      * @param {string} stationName - Station name, or NEAREST_LOCATION for the arrow
      * @returns {string} e.g. "Rijeka, Kozala  9.1° · 1.4 mm · najbliža"
      */
@@ -993,21 +962,7 @@ export const StationMap = {
             const map = StationMap;
 
             if (map.drag) {
-                const svg = document.getElementById('station-map');
-                const rect = svg.getBoundingClientRect();
-
-                const deltaX = (event.clientX - map.drag.startX) / rect.width * map.config.viewBox.width / map.zoom.scale;
-                const deltaY = (event.clientY - map.drag.startY) / rect.height * map.config.viewBox.height / map.zoom.scale;
-
-                if (Math.abs(event.clientX - map.drag.startX) > 5 || Math.abs(event.clientY - map.drag.startY) > 5) {
-                    map.drag.moved = true;
-                }
-
-                map.zoom.x = map.drag.initialX - deltaX;
-                map.zoom.y = map.drag.initialY - deltaY;
-
-                map.clampPan();
-                map.updatePositions();
+                map.pan(event, 5);
                 map.hideTooltip();
                 return;
             }
@@ -1116,34 +1071,11 @@ export const StationMap = {
                 const baseCenterX = initialCenterX / map.pinch.initialScale + map.pinch.initialX;
                 const baseCenterY = initialCenterY / map.pinch.initialScale + map.pinch.initialY;
 
-                map.zoom.scale = newScale;
-
-                const newScreenX = initialCenterX + centerDeltaX;
-                const newScreenY = initialCenterY + centerDeltaY;
-                map.zoom.x = baseCenterX - newScreenX / newScale;
-                map.zoom.y = baseCenterY - newScreenY / newScale;
-
-                map.clampPan();
-                map.updatePositions();
+                map.movePoint(baseCenterX, baseCenterY,
+                    initialCenterX + centerDeltaX, initialCenterY + centerDeltaY, newScale);
             } else if (event.touches.length === 1 && map.drag) {
                 event.preventDefault();
-
-                const touch = event.touches[0];
-                const svg = document.getElementById('station-map');
-                const rect = svg.getBoundingClientRect();
-
-                const deltaX = (touch.clientX - map.drag.startX) / rect.width * map.config.viewBox.width / map.zoom.scale;
-                const deltaY = (touch.clientY - map.drag.startY) / rect.height * map.config.viewBox.height / map.zoom.scale;
-
-                if (Math.abs(touch.clientX - map.drag.startX) > 10 || Math.abs(touch.clientY - map.drag.startY) > 10) {
-                    map.drag.moved = true;
-                }
-
-                map.zoom.x = map.drag.initialX - deltaX;
-                map.zoom.y = map.drag.initialY - deltaY;
-
-                map.clampPan();
-                map.updatePositions();
+                map.pan(event.touches[0], 10);
             }
         },
 

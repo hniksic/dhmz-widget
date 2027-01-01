@@ -44,9 +44,30 @@ async function openPljusakMap(stations) {
         source: 'pljusak', location: stations[0].name, init: layOut,
         handlers: { pljusak: pljusakHtml({ stations }) },
     });
+    // jsdom has no canvas. Capture the mask pixels just before PNG encoding.
+    const canvas = app.window.HTMLCanvasElement.prototype;
+    canvas.getContext = () => ({
+        createImageData: (width, height) => ({
+            width, height, data: new Uint8ClampedArray(width * height * 4),
+        }),
+        putImageData(pixels) { app.rainPixels = pixels; },
+    });
+    canvas.toDataURL = () => 'data:image/png;base64,';
     await app.click('#map-trigger');
     assert.ok(app.visible('#map-modal'));
     return app;
+}
+
+/** Rain opacity at a station on the initial, unzoomed square map. */
+function rainAt(app, station) {
+    const image = app.$('#rain-field image');
+    const attr = name => Number(image.getAttribute(name));
+    const dot = dotCenter(app, station);
+    const { width, height, data } = app.rainPixels;
+    const x = Math.floor((dot.x / SIZE * VIEW_BOX - attr('x')) / attr('width') * width);
+    const y = Math.floor((dot.y / SIZE * VIEW_BOX - attr('y')) / attr('height') * height);
+    if (x < 0 || x >= width || y < 0 || y >= height) return 0;
+    return data[4 * (y * width + x) + 3] / 255;
 }
 
 /**
@@ -216,7 +237,7 @@ describe('what the map shows', () => {
         ]);
     });
 
-    test('rain halos are shown where two stations close together report rain', async () => {
+    test('only nearby fresh reports of rain above freezing confirm each other', async () => {
         const station = (name, lat, lon, temp, rain1h, extra = {}) => ({
             ...PLJUSAK_STATIONS[0], name, lat, lon, temp, rain1h, ...extra,
         });
@@ -234,17 +255,76 @@ describe('what the map shows', () => {
             station('Split A', 43.50, 16.44, 8, 1, { time: twoHoursAgo }),
             station('Split B', 43.52, 16.47, 8, 1),
         ]);
-        const halos = app.$$('.rain-halo');
-        assert.deepEqual(halos.map(h => h.dataset.station), ['Zagreb A', 'Zagreb B']);
-        const [heavier, lighter] = halos.map(h => Number(h.getAttribute('opacity')));
+        const heavier = rainAt(app, 'Zagreb A'), lighter = rainAt(app, 'Zagreb B');
         assert.ok(heavier > lighter && lighter > 0, `${heavier} > ${lighter} > 0`);
+        for (const name of ['Varaždin A', 'Varaždin B', 'Osijek', 'Split A', 'Split B']) {
+            assert.equal(rainAt(app, name), 0, name);
+        }
     });
 
-    test('the DHMZ map has no rain halos', async () => {
+    test('rain connects wet gauges and fades toward a dry one or away from both', async () => {
+        const station = (name, lat, lon, rain1h) => ({
+            ...PLJUSAK_STATIONS[0], name, lat, lon, temp: 8, rain1h,
+        });
+        const app = await openPljusakMap([
+            station('West', 45, 15.9, 4),
+            station('East', 45, 16.1, 4),
+            station('Between', 45, 16),  // no reading
+            { ...station('Frozen', 45, 16, 0), temp: -2 },
+            { ...station('Stale', 45, 16, 0), time: zagrebTime(new Date(T0 - 2 * HOUR)) },
+            station('Dry', 44.92, 16, 0),
+            station('Near dry', 44.96, 16),
+            station('North', 45.04, 16, 0.1),  // a trace is not a dry reading
+            station('Beyond', 45.16, 16),
+        ]);
+        assert.ok(rainAt(app, 'Between') > 0.5);
+        assert.ok(rainAt(app, 'Dry') < 0.05);
+        assert.ok(rainAt(app, 'Near dry') > rainAt(app, 'Dry'));
+        assert.ok(rainAt(app, 'Near dry') < rainAt(app, 'North'));
+        assert.equal(rainAt(app, 'Beyond'), 0);
+
+        // Zoom in on the rain. The same image scales with the land.
+        const image = app.$('#rain-field image');
+        const { x, y } = dotCenter(app, 'Between');
+        app.$('#station-map').dispatchEvent(new app.window.WheelEvent('wheel', {
+            deltaY: -1200, clientX: x, clientY: y,
+        }));
+        await app.settle();
+        assert.equal(app.$('#rain-field image'), image);
+        const transform = app.$('#rain-field').getAttribute('transform');
+        assert.equal(transform, app.$('#croatia-outline').getAttribute('transform'));
+        assert.ok(parseFloat(transform.slice('scale('.length)) > 10);
+    });
+
+    test('rain streaks follow the map through a pinch and a drag to the edge', async () => {
+        const app = await openPljusakMap(['A', 'B'].map((name, i) => ({
+            ...PLJUSAK_STATIONS[0], name, lat: 45, lon: 16 + i * 0.1, temp: 8, rain1h: 2,
+        })));
+        const streaks = app.$('#rain-streaks');
+        const offset = () => streaks.getAttribute('patternTransform');
+        const a = { id: 1, x: 150, y: 200 };
+        const b = { id: 2, x: 250, y: 200 };
+        await touch(app, 'touchstart', [a, b]);
+        // Double the scale and move the midpoint by (20, -40) pixels.
+        await touch(app, 'touchmove', [
+            { ...a, x: 120, y: 160 }, { ...b, x: 320, y: 160 },
+        ]);
+        assert.equal(offset(), 'translate(5 -10)');
+        await touch(app, 'touchend', [], [a, b]);
+
+        await touch(app, 'touchstart', [a]);
+        await touch(app, 'touchmove', [{ ...a, x: 190, y: 280 }]);
+        assert.equal(offset(), 'translate(15 10)');
+        // At 2x the map can move only 50 units right of center.
+        await touch(app, 'touchmove', [{ ...a, x: 390, y: 280 }]);
+        assert.equal(offset(), 'translate(50 10)');
+    });
+
+    test('the DHMZ map has no rain field', async () => {
         const app = await startApp({ source: 'dhmz', location: 'Zagreb-Grič' });
         await app.click('#map-trigger');
         assert.ok(app.$$('.station-dot').length > 0);
-        assert.equal(app.$$('.rain-halo').length, 0);
+        assert.equal(app.$$('#rain-field image').length, 0);
     });
 });
 
@@ -302,14 +382,14 @@ describe('station labels', () => {
         assert.equal(await tapLabel(app, 'Split-Marjan'), 'Split-Marjan  14.1°');
     });
 
-    test('a station with a rain halo adds the rain in the last hour', async () => {
+    test('a station with confirmed rain adds the rain in the last hour', async () => {
         const station = (name, lat, lon, temp, rain1h) => ({
             ...PLJUSAK_STATIONS[0], name, lat, lon, temp, rain1h,
         });
         const app = await openPljusakMap([
             station('Zagreb A', 45.80, 15.95, 8, 2),
             station('Zagreb B', 45.85, 16.05, 8, 0.25),
-            // No halo: rain at a single station, and rain below freezing
+            // Unconfirmed rain at a single station, and rain below freezing
             station('Osijek', 45.55, 18.69, 8, 3),
             station('Varaždin', 46.31, 16.33, -6.04, 24.6),
         ]);

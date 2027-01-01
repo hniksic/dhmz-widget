@@ -386,11 +386,16 @@ export const RAIN_MIN_MM = 0.2;
 export const RAIN_CONFIRM_KM = 25;
 
 /**
- * Whether the station reports rain in the last hour. A gauge under snow or ice says
- * little, so only rain above freezing counts.
+ * Whether the gauge can tell us about the last hour, including a reading of zero.
+ * A gauge under snow or ice says little, so only readings above freezing count.
  */
+export function hasRainReading(station) {
+    return station.temperature > 1 && Number.isFinite(station.rain1h) && station.rain1h >= 0;
+}
+
+/** Whether the station reports rain in the last hour. */
 export function reportsRain(station) {
-    return station.rain1h >= RAIN_MIN_MM && station.temperature > 1;
+    return hasRainReading(station) && station.rain1h >= RAIN_MIN_MM;
 }
 
 /**
