@@ -18,6 +18,10 @@ import { LocationPicker, SourceSwitcher, OverlayHistory, temperatureColor } from
 
 // The country outlines are in a fixed square coordinate system.
 const MAP_SIZE = 100;
+/** Extra map units painted on each side so gestures can reuse the rendered SVG. */
+const PAN_MARGIN = 25;
+/** Limit the temporary change in marker size while pinching. */
+const PINCH_SCALE_LIMIT = 1.2;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 import { outlinePaths } from './outlines.js';
@@ -45,7 +49,7 @@ function addRainLayer(svg) {
     const width = '100%', height = '100%';
     const defs = createSvgElement('defs');
     const mask = createSvgElement('mask', {
-        id: 'rain-mask', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width, height,
+        id: 'rain-mask', maskUnits: 'userSpaceOnUse', 'mask-type': 'alpha',
     });
     mask.appendChild(createSvgElement('g', { id: 'rain-field' }));
     defs.appendChild(mask);
@@ -69,13 +73,15 @@ function addRainLayer(svg) {
     svg.appendChild(defs);
 
     const rain = createSvgElement('g', {
-        mask: 'url(#rain-mask)', 'pointer-events': 'none',
+        id: 'rain-layer', mask: 'url(#rain-mask)', 'pointer-events': 'none',
     });
-    rain.appendChild(createSvgElement('rect', { width, height, class: 'rain-shading' }));
+    rain.appendChild(createSvgElement('rect', {
+        x: -PAN_MARGIN, y: -PAN_MARGIN, width, height, class: 'rain-shading',
+    }));
     // Leave room above and to the right for the fall. Each side of the viewBox
     // is at least MAP_SIZE units long.
     const streaks = createSvgElement('rect', {
-        class: 'rain-fall', fill: 'url(#rain-streaks)', y: -tileHeight,
+        class: 'rain-fall', fill: 'url(#rain-streaks)', x: -PAN_MARGIN, y: -PAN_MARGIN - tileHeight,
         width: `${100 + 100 * tileWidth / MAP_SIZE}%`,
         height: `${100 + 100 * tileHeight / MAP_SIZE}%`,
     });
@@ -189,6 +195,10 @@ export const StationMap = {
     // --- State ---
     /** Current zoom/pan state: scale and pan offset in base (unzoomed) coordinates */
     zoom: { scale: 1, x: 0, y: 0 },
+    /** Zoom and pan rendered in the SVG, before the CSS transform during a gesture */
+    paintedZoom: null,
+    /** CSS pixels per visible map unit */
+    pxPerUnit: 1,
     /** Pan bounds calculated from station positions (in base coordinates) */
     panBounds: null,
     /** Currently prehighlighted station name (desktop hover) */
@@ -201,6 +211,8 @@ export const StationMap = {
     nearestStation: null,
     /** Names of stations with confirmed rain in the last hour */
     rainStations: new Set(),
+    /** Bounds of the rain image in base coordinates, or null when dry */
+    rainBounds: null,
     /** Translation of the fixed-size rain pattern in SVG units */
     rainOffset: { x: 0, y: 0 },
     /** Active pan/drag state (shared by mouse and touch) */
@@ -252,10 +264,14 @@ export const StationMap = {
      * @returns {{x: number, y: number}}
      */
     latLonToSvg(lat, lon) {
-        const base = this.latLonToBase(lat, lon);
+        return this.baseToSvg(this.latLonToBase(lat, lon));
+    },
+
+    /** Apply the same transform as the map layers to a point in base coordinates. */
+    baseToSvg({ x, y }) {
         return {
-            x: (base.x - this.zoom.x) * this.zoom.scale,
-            y: (base.y - this.zoom.y) * this.zoom.scale
+            x: (x - this.zoom.x) * this.zoom.scale,
+            y: (y - this.zoom.y) * this.zoom.scale
         };
     },
 
@@ -275,19 +291,12 @@ export const StationMap = {
         };
     },
 
-    /**
-     * Converts a DOM event (mouse or touch) to SVG coordinates.
-     * @param {MouseEvent|TouchEvent} event
-     * @returns {{x: number, y: number}}
-     */
-    eventToSvg(event) {
-        const svg = document.getElementById('station-map');
-        const rect = svg.getBoundingClientRect();
-        const clientX = event.touches ? event.touches[0].clientX : event.clientX;
-        const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+    /** Measure input from the fixed viewport, even while the SVG moves inside it. */
+    clientToSvg({ clientX, clientY }) {
+        const rect = document.getElementById('map-content').getBoundingClientRect();
         return {
-            x: (clientX - rect.left) / rect.width * this.config.viewBox.width,
-            y: (clientY - rect.top) / rect.height * this.config.viewBox.height
+            x: (clientX - rect.left) / this.pxPerUnit,
+            y: (clientY - rect.top) / this.pxPerUnit,
         };
     },
 
@@ -297,8 +306,8 @@ export const StationMap = {
      * side fits the outline square at scale 1. Keep the center fixed on rotation.
      */
     sizeViewport() {
-        const svg = document.getElementById('station-map');
-        const rect = svg.getBoundingClientRect();
+        const viewport = document.getElementById('map-content');
+        const rect = viewport.getBoundingClientRect();
         const side = Math.min(rect.width, rect.height);
         if (!side) return;
 
@@ -308,7 +317,19 @@ export const StationMap = {
         this.zoom.x += (viewBox.width - width) / (2 * this.zoom.scale);
         this.zoom.y += (viewBox.height - height) / (2 * this.zoom.scale);
         this.config.viewBox = { width, height };
-        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        this.pxPerUnit = side / MAP_SIZE;
+
+        // Keep the map scale unchanged when extending the SVG past the viewport.
+        const svg = document.getElementById('station-map');
+        const margin = PAN_MARGIN * this.pxPerUnit;
+        svg.style.inset = `-${margin}px`;
+        // Scale around the visible top left, just inside the extra margin.
+        svg.style.transformOrigin = `${margin}px ${margin}px`;
+        svg.style.width = `${rect.width + 2 * margin}px`;
+        svg.style.height = `${rect.height + 2 * margin}px`;
+        svg.setAttribute('viewBox', [
+            -PAN_MARGIN, -PAN_MARGIN, width + 2 * PAN_MARGIN, height + 2 * PAN_MARGIN,
+        ].join(' '));
     },
 
     /** Clamp pan to keep stations reachable (center when zoomed out beyond content) */
@@ -434,23 +455,57 @@ export const StationMap = {
         const offset = this.rainOffset;
         offset.x += (baseX - this.zoom.x) * scale - (baseX - old.x) * old.scale;
         offset.y += (baseY - this.zoom.y) * scale - (baseY - old.y) * old.scale;
-        document.getElementById('rain-streaks').setAttribute('patternTransform',
-            `translate(${offset.x} ${offset.y})`);
-        this.updatePositions();
+
+        if (this.transformPaintedMap()) {
+            if (this.tapped) this.showLabel(this.tapped);
+        } else {
+            this.updatePositions();
+        }
+    },
+
+    /**
+     * Move the already painted map as one layer. During a pinch this also scales
+     * the dots and rain temporarily, avoiding a style update on every station for
+     * each touchmove. Redraw if the scale drifts too far or an edge would show.
+     */
+    transformPaintedMap() {
+        const painted = this.paintedZoom;
+        if (!painted) return false;
+        const { x, y, scale } = this.zoom;
+        const ratio = scale / painted.scale;
+        if (ratio !== 1 && !this.pinch) return false;
+        if (ratio > PINCH_SCALE_LIMIT || ratio < 1 / PINCH_SCALE_LIMIT) return false;
+
+        const dx = (painted.x - x) * scale;
+        const dy = (painted.y - y) * scale;
+        const { width, height } = this.config.viewBox;
+        const margin = PAN_MARGIN * ratio;
+        if (dx > margin || dy > margin ||
+            dx + width * ratio + margin < width || dy + height * ratio + margin < height) {
+            return false;
+        }
+
+        document.getElementById('station-map').style.transform =
+            `translate3d(${dx * this.pxPerUnit}px, ${dy * this.pxPerUnit}px, 0) scale(${ratio})`;
+        return true;
+    },
+
+    /** Restore sharp outlines and exact marker sizes as soon as the pinch ends. */
+    finishPinch() {
+        if (!this.pinch) return;
+        this.pinch = null;
+        if (this.paintedZoom.scale !== this.zoom.scale) this.updatePositions();
     },
 
     /** Pan from the start of a mouse or single-finger drag. */
     pan(pointer, threshold) {
-        const { drag } = this;
-        const { viewBox } = this.config;
+        const { drag, pxPerUnit } = this;
         const dx = pointer.clientX - drag.startX;
         const dy = pointer.clientY - drag.startY;
         if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) drag.moved = true;
 
-        const rect = document.getElementById('station-map').getBoundingClientRect();
         this.movePoint(drag.initialX, drag.initialY,
-            dx / rect.width * viewBox.width, dy / rect.height * viewBox.height,
-            this.zoom.scale);
+            dx / pxPerUnit, dy / pxPerUnit, this.zoom.scale);
     },
 
     /**
@@ -472,28 +527,53 @@ export const StationMap = {
     },
 
     // --- Rendering ---
-    /** The rain field and country outlines share the same geographic coordinates. */
-    updateMapTransform() {
-        const { x, y, scale } = this.zoom;
-        const transform = `scale(${scale}) translate(${-x}, ${-y})`;
-        for (const id of ['croatia-outline', 'neighbor-outlines', 'rain-field']) {
-            document.getElementById(id).setAttribute('transform', transform);
+    /**
+     * Limit the mask to the visible part of the rain image. Even an empty SVG mask
+     * can cost a full screen of painting on every drag, so hide the layer altogether
+     * when the map is dry or the rain is offscreen.
+     */
+    updateRainBounds() {
+        const layer = document.getElementById('rain-layer');
+        const bounds = this.rainBounds;
+        if (!bounds) {
+            layer.style.display = 'none';
+            return;
         }
+        const { x, y } = this.baseToSvg(bounds);
+        const { width, height } = this.config.viewBox;
+        const left = Math.max(-PAN_MARGIN, x), top = Math.max(-PAN_MARGIN, y);
+        const right = Math.min(width + PAN_MARGIN, x + bounds.width * this.zoom.scale);
+        const bottom = Math.min(height + PAN_MARGIN, y + bounds.height * this.zoom.scale);
+        if (right <= left || bottom <= top) {
+            layer.style.display = 'none';
+            return;
+        }
+        layer.style.display = '';
+        const mask = document.getElementById('rain-mask');
+        mask.setAttribute('x', left);
+        mask.setAttribute('y', top);
+        mask.setAttribute('width', right - left);
+        mask.setAttribute('height', bottom - top);
     },
 
-    /** Update all circle positions based on current zoom (without recreating them) */
+    /** Pan the dots as a group. Only zooming changes their radii in map units. */
+    updateMapTransform() {
+        this.paintedZoom = { ...this.zoom };
+        document.getElementById('station-map').style.transform = '';
+        const offset = this.rainOffset;
+        document.getElementById('rain-streaks').setAttribute('patternTransform',
+            `translate(${offset.x} ${offset.y})`);
+        const { x, y, scale } = this.zoom;
+        const transform = `scale(${scale}) translate(${-x}, ${-y})`;
+        for (const id of ['croatia-outline', 'neighbor-outlines', 'rain-field', 'station-dots']) {
+            document.getElementById(id).setAttribute('transform', transform);
+        }
+        document.getElementById('station-dots').style.setProperty('--map-scale', scale);
+        this.updateRainBounds();
+    },
+
+    /** Keep the map, user marker and label aligned during pan and zoom. */
     updatePositions() {
-        const self = this;
-
-        // Update station dots
-        document.querySelectorAll('.station-dot').forEach(dot => {
-            const lat = parseFloat(dot.getAttribute('data-lat'));
-            const lon = parseFloat(dot.getAttribute('data-lon'));
-            const { x, y } = self.latLonToSvg(lat, lon);
-            dot.setAttribute('cx', x);
-            dot.setAttribute('cy', y);
-        });
-
         // Update the user position marker and its line to the closest station
         const coords = this.userCoords;
         if (coords) {
@@ -534,6 +614,7 @@ export const StationMap = {
         const field = rainField(cachedStations, Date.now(),
             s => this.latLonToBase(s.lat, s.lon), kmPerUnit);
         this.rainStations = field?.stations ?? new Set();
+        this.rainBounds = field?.image ?? null;
         rainGroup.replaceChildren();
         if (field?.image) rainGroup.appendChild(createSvgElement('image', field.image));
 
@@ -552,15 +633,12 @@ export const StationMap = {
         for (const [name, station] of Object.entries(cachedStations)) {
             if (!isFinite(station.lat) || !isFinite(station.lon)) continue;
 
-            const { x, y } = this.latLonToSvg(station.lat, station.lon);
+            const { x, y } = this.latLonToBase(station.lat, station.lon);
             const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
             circle.setAttribute('cx', x);
             circle.setAttribute('cy', y);
-            circle.setAttribute('r', 0.5);
             circle.setAttribute('class', 'station-dot' + (name === selectedStation ? ' selected' : ''));
             circle.setAttribute('data-station', name);
-            circle.setAttribute('data-lat', station.lat);
-            circle.setAttribute('data-lon', station.lon);
             circle.style.setProperty('--dot-fill', temperatureColor(station.temperature));
             circle.addEventListener('click', () => self.selectStation(name));
             circle.addEventListener('mouseenter', (e) => self.showTooltip(e, name));
@@ -576,15 +654,12 @@ export const StationMap = {
         if (selectedLocation !== NEAREST_LOCATION && !cachedStations[selectedLocation]) {
             const ghostCoords = getSelectedLocationCoords();
             if (ghostCoords) {
-                const { x, y } = this.latLonToSvg(ghostCoords.lat, ghostCoords.lon);
+                const { x, y } = this.latLonToBase(ghostCoords.lat, ghostCoords.lon);
                 const ghost = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
                 ghost.setAttribute('cx', x);
                 ghost.setAttribute('cy', y);
-                ghost.setAttribute('r', 0.5);
                 ghost.setAttribute('class', 'station-dot ghost selected');
                 ghost.setAttribute('data-station', selectedLocation);
-                ghost.setAttribute('data-lat', ghostCoords.lat);
-                ghost.setAttribute('data-lon', ghostCoords.lon);
                 ghost.addEventListener('mouseenter', (e) => self.showTooltip(e, selectedLocation));
                 ghost.addEventListener('mouseleave', () => self.hideTooltip());
                 dotsGroup.appendChild(ghost);
@@ -832,16 +907,14 @@ export const StationMap = {
         const marker = this.markerOf(stationName);
         if (!label || !marker) return;
 
-        const svg = document.getElementById('station-map');
-        const svgRect = svg.getBoundingClientRect();
+        const rect = document.getElementById('map-content').getBoundingClientRect();
         const container = document.querySelector('.map-container');
         const containerRect = container.getBoundingClientRect();
-        const { viewBox } = this.config;
-        const pxPerUnit = svgRect.width / viewBox.width;
+        const { pxPerUnit } = this;
         /** Position of a point on the map, in px within the container */
         const place = ({ x, y }) => ({
-            x: x * pxPerUnit + (svgRect.left - containerRect.left),
-            y: y * svgRect.height / viewBox.height + (svgRect.top - containerRect.top),
+            x: x * pxPerUnit + (rect.left - containerRect.left),
+            y: y * pxPerUnit + (rect.top - containerRect.top),
         });
 
         const coords = this.userCoords;
@@ -849,10 +922,10 @@ export const StationMap = {
         const nearest = this.nearestStation && cachedStations?.[this.nearestStation];
         const closest = nearest && this.latLonToSvg(nearest.lat, nearest.lon);
         const isArrow = stationName === NEAREST_LOCATION;
-        const at = place(isArrow ? user : {
-            x: parseFloat(marker.getAttribute('cx')),
-            y: parseFloat(marker.getAttribute('cy')),
-        });
+        const at = place(isArrow ? user : this.baseToSvg({
+            x: Number(marker.getAttribute('cx')),
+            y: Number(marker.getAttribute('cy')),
+        }));
         // How far the marker reaches beyond a ringed station dot, which the label clears
         const extra = isArrow ? (USER_ARROW_REACH - RINGED_DOT_EDGE) * pxPerUnit : 0;
 
@@ -967,7 +1040,7 @@ export const StationMap = {
                 return;
             }
 
-            const { x, y } = map.eventToSvg(event);
+            const { x, y } = map.clientToSvg(event);
             const nearest = map.updateHighlight(x, y);
 
             if (nearest) {
@@ -999,7 +1072,7 @@ export const StationMap = {
             const zoomFactor = Math.pow(1.002, -event.deltaY);
             const newScale = map.zoom.scale * zoomFactor;
 
-            const { x, y } = map.eventToSvg(event);
+            const { x, y } = map.clientToSvg(event);
             map.zoomTo(newScale, x, y);
         }
     },
@@ -1027,12 +1100,12 @@ export const StationMap = {
             if (event.touches.length === 2) {
                 event.preventDefault();
                 map.drag = null; // Cancel any pan in progress
+                const center = map.clientToSvg(this.getCenter(event.touches));
                 map.pinch = {
                     initialDistance: this.getDistance(event.touches),
                     initialScale: map.zoom.scale,
-                    initialX: map.zoom.x,
-                    initialY: map.zoom.y,
-                    initialCenter: this.getCenter(event.touches)
+                    baseX: center.x / map.zoom.scale + map.zoom.x,
+                    baseY: center.y / map.zoom.scale + map.zoom.y,
                 };
             } else if (event.touches.length === 1 && map.canPan()) {
                 event.preventDefault();
@@ -1051,30 +1124,14 @@ export const StationMap = {
             const map = StationMap;
 
             if (event.touches.length === 2 && map.pinch) {
-                event.preventDefault();
-
                 const currentDistance = this.getDistance(event.touches);
                 const scaleChange = currentDistance / map.pinch.initialDistance;
                 const newScale = Math.max(map.config.minZoom,
                     Math.min(map.config.maxZoom, map.pinch.initialScale * scaleChange));
 
-                const center = this.getCenter(event.touches);
-                const svg = document.getElementById('station-map');
-                const rect = svg.getBoundingClientRect();
-
-                const centerDeltaX = (center.clientX - map.pinch.initialCenter.clientX) / rect.width * map.config.viewBox.width;
-                const centerDeltaY = (center.clientY - map.pinch.initialCenter.clientY) / rect.height * map.config.viewBox.height;
-
-                const initialCenterX = (map.pinch.initialCenter.clientX - rect.left) / rect.width * map.config.viewBox.width;
-                const initialCenterY = (map.pinch.initialCenter.clientY - rect.top) / rect.height * map.config.viewBox.height;
-
-                const baseCenterX = initialCenterX / map.pinch.initialScale + map.pinch.initialX;
-                const baseCenterY = initialCenterY / map.pinch.initialScale + map.pinch.initialY;
-
-                map.movePoint(baseCenterX, baseCenterY,
-                    initialCenterX + centerDeltaX, initialCenterY + centerDeltaY, newScale);
+                const { x, y } = map.clientToSvg(this.getCenter(event.touches));
+                map.movePoint(map.pinch.baseX, map.pinch.baseY, x, y, newScale);
             } else if (event.touches.length === 1 && map.drag) {
-                event.preventDefault();
                 map.pan(event.touches[0], 10);
             }
         },
@@ -1087,9 +1144,7 @@ export const StationMap = {
                 map.gestureOccurred = true;
             }
 
-            if (event.touches.length < 2) {
-                map.pinch = null;
-            }
+            if (event.touches.length < 2) map.finishPinch();
             if (event.touches.length === 0) {
                 map.drag = null;
                 const wasGesture = map.gestureOccurred;
@@ -1100,10 +1155,7 @@ export const StationMap = {
                     event.preventDefault();
                     const touch = event.changedTouches[0];
                     if (touch) {
-                        const svg = document.getElementById('station-map');
-                        const rect = svg.getBoundingClientRect();
-                        const x = (touch.clientX - rect.left) / rect.width * map.config.viewBox.width;
-                        const y = (touch.clientY - rect.top) / rect.height * map.config.viewBox.height;
+                        const { x, y } = map.clientToSvg(touch);
                         const { lat, lon } = map.svgToLatLon(x, y);
                         const tappedNear = map.findNearestWithinSnap(lat, lon);
 
@@ -1125,7 +1177,7 @@ export const StationMap = {
          */
         onCancel(event) {
             const map = StationMap;
-            map.pinch = null;
+            map.finishPinch();
             map.drag = null;
             map.gestureOccurred = event.touches.length > 0;
         }
@@ -1177,13 +1229,8 @@ export const StationMap = {
 
         // Touch events
         svg.addEventListener('touchstart', (e) => self.touch.onStart(e), { passive: false });
-        svg.addEventListener('touchmove', (e) => {
-            if (e.touches.length === 2 || (e.touches.length === 1 && self.drag)) {
-                self.touch.onMove(e);
-            } else {
-                e.preventDefault();
-            }
-        }, { passive: false });
+        // touch-action: none keeps the page still without blocking on each move.
+        svg.addEventListener('touchmove', (e) => self.touch.onMove(e), { passive: true });
         svg.addEventListener('touchend', (e) => self.touch.onEnd(e));
         svg.addEventListener('touchcancel', (e) => self.touch.onCancel(e));
 

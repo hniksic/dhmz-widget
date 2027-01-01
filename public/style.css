@@ -507,11 +507,6 @@ button:focus-visible, .actions a:focus-visible {
     .map-container {
         max-width: calc(100dvh - 80px);
     }
-
-    /* Smaller circles on large screens (they scale with viewBox) */
-    .station-dot {
-        r: 0.5;
-    }
 }
 
 .map-source {
@@ -561,12 +556,18 @@ button:focus-visible, .actions a:focus-visible {
     outline-offset: 2px;
 }
 
-#station-map {
+#map-content {
+    position: relative;
     width: 100%;
     aspect-ratio: 1;
-    display: block;
-    touch-action: none; /* Prevent browser gesture handling */
     overflow: hidden;
+    touch-action: none;
+}
+
+#station-map {
+    position: absolute;
+    will-change: transform;
+    touch-action: none;
 }
 
 #croatia-outline {
@@ -601,10 +602,10 @@ button:focus-visible, .actions a:focus-visible {
     to { transform: translate(var(--fall-x), var(--fall-y)); }
 }
 
-/* The fill of a station dot is its temperature (--dot-fill, set by map.js), so its
-   states are shown by a larger size and a ring: the selected station in the text color,
-   the one about to be selected in the highlight color of the station label. */
+/* Cancel the group's zoom so the dots and their rings keep their size on screen.
+   The fill is the temperature, so selection and highlighting use the ring. */
 .station-dot {
+    r: calc(0.5px / var(--map-scale));
     fill: var(--dot-fill, var(--station-dot));
     cursor: pointer;
 }
@@ -613,8 +614,8 @@ button:focus-visible, .actions a:focus-visible {
 .station-dot.selected,
 .station-dot.prehighlight,
 .station-dot.tapped {
-    r: 0.9;
-    stroke-width: 0.35;
+    r: calc(0.9px / var(--map-scale));
+    stroke-width: calc(0.35px / var(--map-scale));
 }
 
 .station-dot.selected {
@@ -1013,9 +1014,12 @@ button:focus-visible, .actions a:focus-visible {
         padding: calc(env(safe-area-inset-top) + 52px) env(safe-area-inset-right)
             env(safe-area-inset-bottom) env(safe-area-inset-left);
         background: var(--map-bg);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 
-    #map-content, #station-map {
+    #map-content {
+        aspect-ratio: auto;
         height: 100%;
     }
 

@@ -116,12 +116,23 @@ function arrowCenter(app) {
     return { x: x / VIEW_BOX * SIZE, y: y / VIEW_BOX * SIZE };
 }
 
+/** CSS translation since the map was last drawn, in pixels. */
+function panOffset(app) {
+    const { transform } = app.$('#station-map').style;
+    if (!transform) return [0, 0];
+    return transform.match(/translate3d\(([^,]+)px, ([^,]+)px,/).slice(1).map(Number);
+}
+
 /** Where a station dot is on the screen. */
 function dotCenter(app, station) {
     const dot = app.$(`.station-dot[data-station="${station}"]`);
+    const transform = dot.parentNode.getAttribute('transform');
+    const [scale, dx, dy] = transform.match(/scale\(([^)]+)\) translate\(([^,]+), ([^)]+)\)/)
+        .slice(1).map(Number);
+    const [panX, panY] = panOffset(app);
     return {
-        x: parseFloat(dot.getAttribute('cx')) / VIEW_BOX * SIZE,
-        y: parseFloat(dot.getAttribute('cy')) / VIEW_BOX * SIZE,
+        x: (Number(dot.getAttribute('cx')) + dx) * scale / VIEW_BOX * SIZE + panX,
+        y: (Number(dot.getAttribute('cy')) + dy) * scale / VIEW_BOX * SIZE + panY,
     };
 }
 
@@ -158,20 +169,44 @@ test('rotating a phone keeps the map centered and taps aligned with the dots', a
     const station = 'Split-Marjan';
     const { x, y } = dotCenter(app, station);
     const resize = (width, height) => {
-        svg.getBoundingClientRect = () => ({ left: 0, top: 0, width, height });
+        app.$('#map-content').getBoundingClientRect = () => ({ left: 0, top: 0, width, height });
         app.window.dispatchEvent(new app.window.Event('resize'));
     };
 
     resize(SIZE, 2 * SIZE);
-    assert.equal(svg.getAttribute('viewBox'), '0 0 100 200');
+    assert.equal(svg.getAttribute('viewBox'), '-25 -25 150 250');
     await tap(app, { x, y: y + SIZE / 2 });
     assertTapped(app, station);
 
     resize(2 * SIZE, SIZE);
-    assert.equal(svg.getAttribute('viewBox'), '0 0 200 100');
+    assert.equal(svg.getAttribute('viewBox'), '-25 -25 250 150');
     await tap(app, { x: x + SIZE / 2, y });
     assert.ok(!app.visible('#map-modal'));
     assert.equal(app.text('#title'), 'Split');
+});
+
+test('ending a pinch redraws at the finger midpoint without moving the station', async () => {
+    const app = await openMap();
+    const station = 'Split-Marjan';
+    const { x, y } = dotCenter(app, station);
+    const fingers = (center, radius) => [
+        { id: 1, x: center - radius, y },
+        { id: 2, x: center + radius, y },
+    ];
+    await touch(app, 'touchstart', fingers(x, 100));
+    const moved = fingers(x + 10, 115);
+    await touch(app, 'touchmove', moved);
+    const svg = app.$('#station-map');
+    assert.match(svg.style.transform, /scale\(1\.15\)/);
+    const [dx, dy] = panOffset(app);
+    assert.ok(Math.abs(x * 1.15 + dx - (x + 10)) < 0.001);
+    assert.ok(Math.abs(y * 1.15 + dy - y) < 0.001);
+
+    await touch(app, 'touchend', [], moved);
+    assert.equal(svg.style.transform, '');
+    const after = dotCenter(app, station);
+    assert.ok(Math.abs(after.x - (x + 10)) < 0.001);
+    assert.ok(Math.abs(after.y - y) < 0.001);
 });
 
 describe('an interrupted touch gesture does not swallow the next tap', () => {
@@ -189,6 +224,7 @@ describe('an interrupted touch gesture does not swallow the next tap', () => {
         await touch(app, 'touchstart', [a, b], [b]);
         await touch(app, 'touchmove', [{ ...a, x: 90 }, { ...b, x: 210 }]);
         await touch(app, 'touchcancel', [], [a, b]);
+        assert.equal(app.$('#station-map').style.transform, '');
 
         await tap(app, dotCenter(app, 'Split-Marjan'));
         assertTapped(app, 'Split-Marjan');
@@ -293,7 +329,30 @@ describe('what the map shows', () => {
         assert.equal(app.$('#rain-field image'), image);
         const transform = app.$('#rain-field').getAttribute('transform');
         assert.equal(transform, app.$('#croatia-outline').getAttribute('transform'));
+        assert.equal(transform, app.$('#station-dots').getAttribute('transform'));
         assert.ok(parseFloat(transform.slice('scale('.length)) > 10);
+
+        // Pan clear of the rain and back. The mask should cover the wet dot again.
+        const layer = app.$('#rain-layer');
+        const finger = { id: 1, x, y };
+        await touch(app, 'touchstart', [finger]);
+        await touch(app, 'touchmove', [{ ...finger, x: x + 2 * SIZE }]);
+        assert.equal(layer.style.display, 'none');
+        await touch(app, 'touchmove', [finger]);
+        await touch(app, 'touchend', [], [finger]);
+        assert.notEqual(layer.style.display, 'none');
+        const mask = app.$('#rain-mask');
+        const left = Number(mask.getAttribute('x'));
+        const right = left + Number(mask.getAttribute('width'));
+        assert.ok(left <= x / SIZE * VIEW_BOX && x / SIZE * VIEW_BOX <= right);
+
+        // A short drag leaves the SVG translated. Taps still use the fixed viewport.
+        const moved = { ...finger, x: x + 60 };
+        await touch(app, 'touchstart', [finger]);
+        await touch(app, 'touchmove', [moved]);
+        await touch(app, 'touchend', [], [moved]);
+        await tap(app, moved);
+        assertTapped(app, 'Between');
     });
 
     test('rain streaks follow the map through a pinch and a drag to the edge', async () => {
@@ -314,9 +373,12 @@ describe('what the map shows', () => {
 
         await touch(app, 'touchstart', [a]);
         await touch(app, 'touchmove', [{ ...a, x: 190, y: 280 }]);
-        assert.equal(offset(), 'translate(15 10)');
+        // A short drag moves the already painted map, including the streaks.
+        assert.deepEqual(panOffset(app), [40, 80]);
+        assert.equal(offset(), 'translate(5 -10)');
         // At 2x the map can move only 50 units right of center.
         await touch(app, 'touchmove', [{ ...a, x: 390, y: 280 }]);
+        assert.deepEqual(panOffset(app), [0, 0]);
         assert.equal(offset(), 'translate(50 10)');
     });
 
@@ -325,6 +387,7 @@ describe('what the map shows', () => {
         await app.click('#map-trigger');
         assert.ok(app.$$('.station-dot').length > 0);
         assert.equal(app.$$('#rain-field image').length, 0);
+        assert.equal(app.$('#rain-layer').style.display, 'none');
     });
 });
 
