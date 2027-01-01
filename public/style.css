@@ -196,6 +196,78 @@ button:focus-visible, .actions a:focus-visible {
     font-weight: 400;
 }
 
+#about-trigger, #about button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    color: var(--text-secondary);
+}
+
+#about-trigger {
+    position: absolute;
+    top: env(safe-area-inset-top);
+    right: env(safe-area-inset-right);
+    opacity: 0.5;
+}
+
+#about-trigger svg {
+    stroke: currentColor;
+}
+
+#about-trigger:is(:hover, :focus-visible, :active) {
+    opacity: 1;
+}
+
+#about {
+    margin: auto;
+    width: min(300px, 90vw);
+    padding: 28px 24px 20px;
+    border: 1px solid var(--border-color);
+    border-radius: 24px;
+    background: var(--panel-bg);
+    color: var(--text-primary);
+    box-shadow: 0 8px 32px var(--shadow-heavy);
+    text-align: center;
+}
+
+#about::backdrop {
+    background: rgb(0 0 0 / 45%);
+}
+
+#about button {
+    position: absolute;
+    inset: 6px 6px auto auto;
+}
+
+#about h2 {
+    margin: 8px 0 4px;
+    font-size: 1.375rem;
+    font-weight: 600;
+}
+
+#about p, #about div {
+    color: var(--text-secondary);
+    font-size: 0.9375rem;
+    text-wrap: balance;
+}
+
+#about div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-color);
+}
+
+#build-id {
+    color: var(--text-primary);
+    user-select: all;
+    -webkit-user-select: all;
+}
+
 #location-trigger {
     color: var(--text-secondary);
     font-size: 1.0625rem;

@@ -39,6 +39,11 @@ npm run build
 
 This produces `dist/bundle.js` from the ES modules in `src/`.
 
+To check which build is running, tap the info button beside the station
+name. The ID under **Verzija** matches the one printed by the build. It
+identifies the bundle and static assets, including uncommitted changes.
+Watch mode produces a different ID because it leaves the bundle unminified.
+
 ## Local Development
 
 Watch mode rebuilds automatically on file changes:

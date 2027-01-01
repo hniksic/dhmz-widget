@@ -216,6 +216,12 @@ document.getElementById('refresh').addEventListener('click', () => {
 // Toast dismiss button
 document.getElementById('toast-dismiss').addEventListener('click', hideToast);
 
+// build.js stamps the running bundle so the ID is available even when offline.
+document.getElementById('about-trigger')?.addEventListener('click', () => {
+    document.getElementById('build-id').textContent = '__BUILD_ID__';
+    document.getElementById('about').showModal();
+});
+
 // =============================================================================
 // HISTORY MANAGEMENT (Android Back Button)
 // =============================================================================
